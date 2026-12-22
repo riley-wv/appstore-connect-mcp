@@ -60,8 +60,10 @@ registry matches this namespace case-sensitively against the GitHub owner return
 
 Three rulesets protect what the release depends on (repository → Settings → Rules):
 
-- **Protect main**: changes land by pull request only; no force-push or deletion. Anyone who
-  can push to `main` can publish a `dev` build, so this matters.
+- **Protect main**: changes land by pull request only, with one approval from someone other than
+  the last pusher, stale approvals dismissed and every review thread resolved; no direct push,
+  force-push or deletion. Admins can merge a pull request without the approval, but still only
+  through a pull request. Anyone who can update `main` can publish a `dev` build, so this matters.
 - **Release branches**: only admins can create, delete or force-push `release/*`. Pushing a
   release branch publishes, so creating one is a release.
 - **Tags: immutable**: no tag can be moved or deleted, by anyone. npm versions are immutable,
