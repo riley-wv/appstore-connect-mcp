@@ -22,7 +22,9 @@ build/
 .DS_Store
 
 # Claude artifacts
-.claude/
+# Local Claude Code state, except the skills shared with .agents/skills
+.claude/*
+!.claude/skills
 
 # Logs
 logs/
