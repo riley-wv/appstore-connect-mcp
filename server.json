@@ -1,19 +1,19 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-07-09/server.schema.json",
-  "name": "io.github.ryaker/appstore-connect-mcp",
+  "name": "io.github.riley-wv/appstore-connect-mcp",
   "description": "MCP server for Apple Store Connect API integration with OAuth authentication support",
   "status": "active",
   "repository": {
-    "url": "https://github.com/ryaker/appstore-connect-mcp",
+    "url": "https://github.com/riley-wv/appstore-connect-mcp",
     "source": "github"
   },
-  "version": "1.0.0",
+  "version": "1.0.1",
   "packages": [
     {
       "registry_type": "npm",
       "registry_base_url": "https://registry.npmjs.org",
-      "identifier": "@ryaker/appstore-connect-mcp",
-      "version": "1.0.0",
+      "identifier": "@rileywebb.dev/appstore-connect-mcp",
+      "version": "1.0.1",
       "transport": {
         "type": "stdio"
       },

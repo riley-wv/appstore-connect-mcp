@@ -1,0 +1,70 @@
+#!/usr/bin/env node
+/**
+ * CLI entry point (the package's `bin`).
+ *
+ * Default: run the MCP server over stdio, which is what `npx` and MCP clients
+ * such as Claude Desktop, Cursor and Windsurf expect.
+ * `--http` (or MCP_TRANSPORT=http): run the HTTP server instead.
+ */
+
+// In stdio mode stdout carries the MCP protocol, so any log line written there
+// corrupts it. Send console.log/info/debug to stderr before loading anything
+// else (static imports would run first, so the server is imported dynamically).
+const args = process.argv.slice(2);
+const transport = (process.env.MCP_TRANSPORT || '').toLowerCase();
+const useHttp = args.includes('--http') || transport === 'http' || transport === 'http-sse';
+
+if (args.includes('--help') || args.includes('-h')) {
+  process.stderr.write(`appstore-connect-mcp - App Store Connect MCP server
+
+Usage:
+  npx -y @rileywebb.dev/appstore-connect-mcp          run over stdio (default)
+  npx -y @rileywebb.dev/appstore-connect-mcp --http   run the HTTP server (PORT, default 3001)
+
+Required environment:
+  APPLE_KEY_ID, APPLE_ISSUER_ID, APPLE_PRIVATE_KEY (PEM text or base64)
+Optional:
+  APPLE_BUNDLE_ID, APPLE_APP_STORE_ID
+`);
+  process.exit(0);
+}
+
+if (!useHttp) {
+  const toStderr = (...parts: unknown[]) => console.error(...parts);
+  console.log = toStderr;
+  console.info = toStderr;
+  console.debug = toStderr;
+}
+
+async function run(): Promise<void> {
+  const { createMcpServer, main } = await import('./index.js');
+
+  if (useHttp) {
+    await main();
+    return;
+  }
+
+  const required = ['APPLE_KEY_ID', 'APPLE_ISSUER_ID', 'APPLE_PRIVATE_KEY'];
+  const missing = required.filter((name) => !process.env[name]);
+  if (missing.length > 0) {
+    console.error(`Missing required environment variables: ${missing.join(', ')}`);
+    process.exit(1);
+  }
+
+  const { StdioServerTransport } = await import('@modelcontextprotocol/sdk/server/stdio.js');
+  const server = createMcpServer();
+  await server.connect(new StdioServerTransport());
+  console.error('App Store Connect MCP server running on stdio');
+
+  const shutdown = async () => {
+    await server.close().catch(() => undefined);
+    process.exit(0);
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}
+
+run().catch((error) => {
+  console.error('Failed to start App Store Connect MCP server:', error);
+  process.exit(1);
+});

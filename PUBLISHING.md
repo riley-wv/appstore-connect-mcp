@@ -5,7 +5,7 @@ This guide explains how to publish the Apple Store Connect MCP server to the off
 ## Prerequisites
 
 1. The server must be published to npm first
-2. You must have access to the GitHub account `ryaker` for authentication
+2. You must have access to the GitHub account `riley-wv` for authentication
 
 ## Steps to Publish
 
@@ -39,7 +39,7 @@ npm publish --access public
 
 ### 4. Authenticate with GitHub
 
-Since we're using the `io.github.ryaker` namespace:
+Since we're using the `io.github.riley-wv` namespace:
 
 ```bash
 mcp-publisher login github
@@ -60,12 +60,12 @@ mcp-publisher publish
 Check that your server appears in the registry:
 
 ```bash
-curl https://registry.modelcontextprotocol.io/servers/io.github.ryaker/appstore-connect-mcp
+curl https://registry.modelcontextprotocol.io/servers/io.github.riley-wv/appstore-connect-mcp
 ```
 
 ## Important Notes
 
-- The package.json must include `"mcpName": "io.github.ryaker/appstore-connect-mcp"` (already added)
+- The package.json must include `"mcpName": "io.github.riley-wv/appstore-connect-mcp"` (already added)
 - The npm package name should match what's in server.json
 - Make sure all sensitive information is removed before publishing
 - The OAuth configuration in server.json points to the public deployment
@@ -89,17 +89,17 @@ If the CLI tool isn't working, you can manually submit a PR to add your server:
 The entry format for seed.json would be:
 ```json
 {
-  "name": "io.github.ryaker/appstore-connect-mcp",
+  "name": "io.github.riley-wv/appstore-connect-mcp",
   "description": "MCP server for Apple Store Connect API integration with OAuth authentication support",
   "version": "1.0.0",
   "author": {
     "name": "Ryan Aker",
-    "url": "https://github.com/ryaker"
+    "url": "https://github.com/riley-wv"
   },
-  "homepage": "https://github.com/ryaker/appstore-connect-mcp",
+  "homepage": "https://github.com/riley-wv/appstore-connect-mcp",
   "repository": {
     "type": "git",
-    "url": "https://github.com/ryaker/appstore-connect-mcp.git"
+    "url": "https://github.com/riley-wv/appstore-connect-mcp.git"
   },
   "license": "MIT",
   "categories": ["app-development", "analytics", "monitoring"],
@@ -108,7 +108,7 @@ The entry format for seed.json would be:
   "packages": [
     {
       "registry_type": "npm",
-      "identifier": "@ryaker/appstore-connect-mcp",
+      "identifier": "@rileywebb.dev/appstore-connect-mcp",
       "version": "1.0.0"
     }
   ]

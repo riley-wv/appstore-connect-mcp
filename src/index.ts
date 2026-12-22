@@ -8,6 +8,8 @@ import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprot
 import { HttpTransport } from './transport/HttpTransport.js';
 import { AppStoreConnectClient, type AppStoreConfig } from './appstore-client.js';
 import dotenv from 'dotenv';
+import { realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 // Load environment variables
 dotenv.config();
@@ -848,7 +850,7 @@ ${details.secondarySubcategoryTwo ? `• Secondary Subcategory 2: ${details.seco
 /**
  * Start the MCP server with dual transport support (STDIO + HTTP)
  */
-async function main() {
+export async function main() {
   console.log('🚀 Starting Apple Store Connect MCP Server...');
   
   // Validate required environment variables
@@ -909,7 +911,16 @@ async function main() {
 }
 
 // Start the server if this file is run directly
-if (import.meta.url === `file://${process.argv[1]}`) {
+function isRunDirectly(): boolean {
+  if (!process.argv[1]) return false;
+  try {
+    return fileURLToPath(import.meta.url) === realpathSync(process.argv[1]);
+  } catch {
+    return false;
+  }
+}
+
+if (isRunDirectly()) {
   main().catch((error) => {
     console.error('💥 Server crashed:', error);
     process.exit(1);
