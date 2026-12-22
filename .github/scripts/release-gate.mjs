@@ -9,8 +9,8 @@
 //
 // Nothing is newer when HEAD is already part of another release (an ancestor of its tag), or
 // when its files are those of the latest release, before or after that release's version commit.
-// That second case is a release branch opened at the last release (the commit it was cut from,
-// plus an empty commit) with `main` not merged in yet.
+// That second case is a release branch as the release-pr skill opens it: the commit the last
+// release was cut from, plus an empty commit, with `main` not merged in yet.
 //
 // A repository with no release tags has everything to release. A checkout without its history
 // can't answer, and fails: publish.yml checks out with fetch-depth: 0.

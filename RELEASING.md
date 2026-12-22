@@ -94,21 +94,37 @@ version-bearing file and commits the result before publishing:
 | `server.json` | `version` **and** `packages[0].version` |
 | `src/version.ts` | `VERSION` (what `--version` and the MCP server report) |
 
+A release is a pull request from `main` into a new `release/vX.Y.Z` branch, and **merging it
+is the release**. The pull request lists every pull request `main` gained since the last
+release, so there is a diff to read before anything publishes.
+
+The `release-pr` agent skill ([`.agents/skills/release-pr`](.agents/skills/release-pr/SKILL.md),
+also linked at `.claude/skills`) does all of it: ask an agent to "cut a release" or run
+`/release-pr` (optionally `/release-pr minor` or `/release-pr 1.2.0`). By hand:
+
 ```sh
-VERSION=1.2.0
+# 0. optional, in an ordinary pull request to main: move the Unreleased section of
+#    CHANGELOG.md under a new heading, and set the version ahead of time
+#    (node .github/scripts/set-release-version.mjs v1.2.0). The workflow sets it either way.
 
-# 1. on a branch: move the Unreleased section of CHANGELOG.md under a new heading,
-#    and optionally set the version ahead of time (the workflow does it either way)
-node .github/scripts/set-release-version.mjs "v$VERSION"
+git fetch origin main --tags
 
-# 2. check locally
-npm run typecheck && npm run build && npm test
+# 1. plan: prints VERSION and BASE (the commit on main the last release was cut from)
+.agents/skills/release-pr/scripts/release-plan.sh            # or: patch, minor, major, 1.2.0
 
-# 3. open a pull request to main and merge it, then create the release branch from main
-git switch main && git pull
-git switch -c "release/v$VERSION"
-git push -u origin "release/v$VERSION"
+# 2. open release/vVERSION at BASE with an empty [skip ci] commit, so creating it publishes nothing
+.agents/skills/release-pr/scripts/open-release-branch.sh <VERSION> <BASE>
+
+# 3. open the release pull request
+gh pr create --base release/v<VERSION> --head main --title "release v<VERSION>: …" \
+  --body "$(BASE=<BASE> .agents/skills/release-pr/scripts/prs-between.sh)"
 ```
+
+Merge it with a **merge commit**, never a squash: the next release counts from the commit
+`main` and this release's tag share, and a squash leaves them sharing nothing newer than this
+release's base, so the next release pull request would list this one's changes again.
+
+Only admins can create a `release/*` branch (see [Repository rules](#5-repository-rules)).
 
 The workflow derives the version from the branch name, synchronizes the version declarations,
 and pushes a `chore(release)` commit when they changed. It then checks the result and runs the
