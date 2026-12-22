@@ -1,17 +1,26 @@
 {
-  "name": "@ryaker/appstore-connect-mcp",
-  "version": "1.0.0",
+  "name": "@rileywebb.dev/appstore-connect-mcp",
+  "version": "1.0.1",
   "description": "Apple Store Connect MCP Server with OAuth authentication support for Claude Desktop/iOS",
   "main": "dist/index.js",
+  "bin": {
+    "appstore-connect-mcp": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "server.json"
+  ],
   "type": "module",
-  "mcpName": "io.github.ryaker/appstore-connect-mcp",
+  "mcpName": "io.github.riley-wv/appstore-connect-mcp",
   "author": "Ryan Aker",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/ryaker/appstore-connect-mcp.git"
+    "url": "git+https://github.com/riley-wv/appstore-connect-mcp.git"
   },
-  "homepage": "https://github.com/ryaker/appstore-connect-mcp",
+  "homepage": "https://github.com/riley-wv/appstore-connect-mcp#readme",
   "keywords": [
     "mcp",
     "model-context-protocol",
@@ -25,7 +34,9 @@
     "build": "tsc",
     "vercel-build": "tsc",
     "dev": "tsx src/index.ts",
-    "start": "node dist/index.js"
+    "start": "node dist/cli.js",
+    "start:http": "node dist/cli.js --http",
+    "prepublishOnly": "npm run build"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.17.5",
@@ -52,5 +63,11 @@
   },
   "engines": {
     "node": ">=18.0.0"
+  },
+  "bugs": {
+    "url": "https://github.com/riley-wv/appstore-connect-mcp/issues"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
