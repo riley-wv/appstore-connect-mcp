@@ -1,0 +1,86 @@
+# Checks pull requests and pushes to main. publish.yml runs the same checks again before it
+# publishes anything.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+
+      - run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
+      # The file that gets published, launched the way an MCP client launches it: over stdio,
+      # checking stdout carries only JSON-RPC and the server lists its tools.
+      - name: Test the built CLI
+        run: npm test
+
+      # People run the build with `npx` on whatever Node they have; make sure it starts on the
+      # oldest one package.json allows, not just the toolchain that made it.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "20"
+
+      - name: Smoke-test the build on Node 20
+        run: npm test
+
+  package:
+    name: package contents
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+
+      - run: npm ci
+      - run: npm run build
+
+      - name: Verify the published tarball
+        run: npm pack --dry-run
+
+      - name: Check that only the build is packed
+        run: node .github/scripts/check-package-contents.mjs
+
+      # server.json's version and the npm identifier are what the registry verifies against
+      # package.json; a mismatch otherwise only shows up at release time.
+      - name: Check server.json agrees with package.json
+        run: node .github/scripts/check-release-metadata.mjs
+
+      - name: Install mcp-publisher
+        run: |
+          curl -fL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" | tar xz mcp-publisher
+
+      - name: Validate server.json against the registry schema
+        run: ./mcp-publisher validate
