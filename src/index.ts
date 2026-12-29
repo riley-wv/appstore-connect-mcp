@@ -8,6 +8,7 @@ import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprot
 import { HttpTransport } from './transport/HttpTransport.js';
 import { AppStoreConnectClient, type AppStoreConfig } from './appstore-client.js';
 import dotenv from 'dotenv';
+import { VERSION } from './version.js';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -70,7 +71,7 @@ function createMcpServer(): Server {
   const server = new Server(
     {
       name: 'appstore-connect-server',
-      version: '2.0.0',
+      version: VERSION,
     },
     {
       capabilities: {

@@ -1,6 +1,6 @@
 {
   "name": "@rileywebb.dev/appstore-connect-mcp",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Apple Store Connect MCP Server with OAuth authentication support for Claude Desktop/iOS",
   "main": "dist/index.js",
   "bin": {
@@ -32,6 +32,8 @@
   ],
   "scripts": {
     "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "node scripts/smoke-test.mjs",
     "dev": "tsx src/index.ts",
     "start": "node dist/cli.js",
     "start:http": "node dist/cli.js --http",
@@ -57,7 +59,7 @@
     "typescript": "^5.6.2"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=20"
   },
   "bugs": {
     "url": "https://github.com/riley-wv/appstore-connect-mcp/issues"

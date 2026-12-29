@@ -10,9 +10,16 @@
 // In stdio mode stdout carries the MCP protocol, so any log line written there
 // corrupts it. Send console.log/info/debug to stderr before loading anything
 // else (static imports would run first, so the server is imported dynamically).
+import { VERSION } from './version.js';
+
 const args = process.argv.slice(2);
 const transport = (process.env.MCP_TRANSPORT || '').toLowerCase();
 const useHttp = args.includes('--http') || transport === 'http' || transport === 'http-sse';
+
+if (args.includes('--version') || args.includes('-v')) {
+  process.stdout.write(`appstore-connect-mcp ${VERSION}\n`);
+  process.exit(0);
+}
 
 if (args.includes('--help') || args.includes('-h')) {
   process.stderr.write(`appstore-connect-mcp - App Store Connect MCP server
@@ -20,6 +27,7 @@ if (args.includes('--help') || args.includes('-h')) {
 Usage:
   npx -y @rileywebb.dev/appstore-connect-mcp          run over stdio (default)
   npx -y @rileywebb.dev/appstore-connect-mcp --http   run the HTTP server (PORT, default 3001)
+  npx -y @rileywebb.dev/appstore-connect-mcp --version
 
 Required environment:
   APPLE_KEY_ID, APPLE_ISSUER_ID, APPLE_PRIVATE_KEY (PEM text or base64)
