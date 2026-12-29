@@ -13,7 +13,7 @@ release change only when `main` is merged into a release branch. See
 [Pre-releases from main](#pre-releases-from-main).
 
 Pull requests and pushes to `main` also run [`.github/workflows/ci.yml`](.github/workflows/ci.yml):
-typecheck, build, the built CLI over stdio on Node 22 and 20 (Linux and macOS), the tarball's
+typecheck, build, the built CLI over stdio on Node 22 and 20, the tarball's
 contents, and `server.json` against `package.json` and the registry schema.
 
 ## One-time setup
