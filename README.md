@@ -1,6 +1,6 @@
 # 🍎 App Store Connect MCP Server
 
-[![npm version](https://img.shields.io/npm/v/@ryaker/appstore-connect-mcp.svg)](https://www.npmjs.com/package/@ryaker/appstore-connect-mcp)
+[![npm version](https://img.shields.io/npm/v/@rileywebb.dev/appstore-connect-mcp.svg)](https://www.npmjs.com/package/@rileywebb.dev/appstore-connect-mcp)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Node.js Version](https://img.shields.io/badge/node-%3E%3D18-brightgreen.svg)](https://nodejs.org/)
 
@@ -32,7 +32,7 @@ Add this to `~/Library/Application Support/Claude/claude_desktop_config.json`:
   "mcpServers": {
     "appstore-connect": {
       "command": "npx",
-      "args": ["-y", "@ryaker/appstore-connect-mcp"],
+      "args": ["-y", "@rileywebb.dev/appstore-connect-mcp"],
       "env": {
         "APPLE_KEY_ID": "YOUR_KEY_ID",
         "APPLE_ISSUER_ID": "YOUR_ISSUER_ID",
@@ -49,7 +49,7 @@ Add this to ~/.cursor/mcp.json or under Cursor Settings ➔ Features ➔ MCP:
   "mcpServers": {
     "appstore-connect": {
       "command": "npx",
-      "args": ["-y", "@ryaker/appstore-connect-mcp"],
+      "args": ["-y", "@rileywebb.dev/appstore-connect-mcp"],
       "env": {
         "APPLE_KEY_ID": "YOUR_KEY_ID",
         "APPLE_ISSUER_ID": "YOUR_ISSUER_ID",
@@ -67,7 +67,7 @@ JSON
   "mcpServers": {
     "appstore-connect": {
       "command": "npx",
-      "args": ["-y", "@ryaker/appstore-connect-mcp"],
+      "args": ["-y", "@rileywebb.dev/appstore-connect-mcp"],
       "env": {
         "APPLE_KEY_ID": "YOUR_KEY_ID",
         "APPLE_ISSUER_ID": "YOUR_ISSUER_ID",
@@ -115,7 +115,7 @@ If you want to contribute or modify the source code locally:
 Bash
 ```bash
 # 1. Clone repo
-git clone [https://github.com/ryaker/appstore-connect-mcp.git](https://github.com/ryaker/appstore-connect-mcp.git)
+git clone [https://github.com/riley-wv/appstore-connect-mcp.git](https://github.com/riley-wv/appstore-connect-mcp.git)
 cd appstore-connect-mcp
 
 # 2. Install & build
