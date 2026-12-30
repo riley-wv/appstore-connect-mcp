@@ -13,6 +13,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   could reach it could use your App Store Connect key. The default stdio mode was not affected.
   Without OAuth it now listens on `127.0.0.1`, and refuses requests whose `Host` or `Origin` is
   not this computer.
+- The Auth0 Management API credentials that `POST /register` uses in OAuth mode are no longer in
+  the source. They come from `AUTH0_MANAGEMENT_CLIENT_ID` and `AUTH0_MANAGEMENT_CLIENT_SECRET`,
+  and `/register` answers 503 without them. Versions up to 1.1.0 contain the old credentials.
+- In OAuth mode, a rejected JWT is no longer checked again with `/userinfo`, which could accept a
+  token issued for another API.
+- In OAuth mode, a JWT with an unknown key ID no longer stops the server.
 
 ### Added
 
@@ -23,6 +29,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The HTTP server refuses to start on a `HOST` other than this computer's unless
   `MCP_AUTH_TOKEN` or `OAUTH_ENABLED=true` is set. If you copied `HOST=0.0.0.0` from
   `.env.example`, remove it or set a token.
+
+### Fixed
+
+- JWT access tokens work in OAuth mode: requests with one used to hang. They must be issued for
+  the audience in `STYTCH_PROJECT_ID`, which was ignored in favour of a built-in list.
 
 ## [1.1.0]
 
