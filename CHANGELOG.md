@@ -6,6 +6,45 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- The HTTP server (`--http`) no longer accepts calls from the network or from other websites
+  when OAuth is off. Before, it listened on every interface with no caller check, so anyone who
+  could reach it could use your App Store Connect key. The default stdio mode was not affected.
+  Without OAuth it now listens on `127.0.0.1`, and refuses requests whose `Host` or `Origin` is
+  not this computer.
+- The Auth0 Management API credentials that `POST /register` uses in OAuth mode are no longer in
+  the source. They come from `AUTH0_MANAGEMENT_CLIENT_ID` and `AUTH0_MANAGEMENT_CLIENT_SECRET`,
+  and `/register` answers 503 without them. Versions up to 1.1.0 contain the old credentials.
+- In OAuth mode, a rejected JWT is no longer checked again with `/userinfo`, which could accept a
+  token issued for another API.
+- In OAuth mode, a JWT with an unknown key ID no longer stops the server.
+- `POST /register` only creates clients that redirect to an allowed origin, `https://claude.ai` by
+  default, and at most 10 per address and 30 in total every 15 minutes. Before, anyone who could
+  reach the server could create trusted Auth0 clients that redirect to any site.
+- The HTTP server no longer logs request headers and bodies, Auth0's full answers (which can hold a
+  client secret), the start of refused tokens, or users' names and emails.
+- In OAuth mode, an accepted token is no longer accepted from the cache after it expires, and the
+  cache holds at most 1,000 tokens.
+
+### Added
+
+- `MCP_AUTH_TOKEN`: a shared bearer token for the HTTP server, for use without OAuth.
+- `OAUTH_REDIRECT_ORIGINS`: the origins that clients registered through `/register` may redirect to.
+
+### Changed
+
+- The HTTP server refuses to start on a `HOST` other than this computer's unless
+  `MCP_AUTH_TOKEN` or `OAUTH_ENABLED=true` is set. If you copied `HOST=0.0.0.0` from
+  `.env.example`, remove it or set a token.
+- Claude Code can register with a server in OAuth mode only if `OAUTH_REDIRECT_ORIGINS` includes
+  `http://localhost`. Clients that are already registered keep working.
+
+### Fixed
+
+- JWT access tokens work in OAuth mode: requests with one used to hang. They must be issued for
+  the audience in `STYTCH_PROJECT_ID`, which was ignored in favour of a built-in list.
+
 ## [1.1.0]
 
 ### Added

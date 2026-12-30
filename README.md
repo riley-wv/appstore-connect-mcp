@@ -109,6 +109,35 @@ Once configured, try asking your AI assistant:
 | `APPLE_APP_STORE_ID` | Optional | Restrict tool scope to a specific App Store ID |
 | `OAUTH_ENABLED` | Optional | Set `true` if deploying as a remote server via OAuth 2.0 |
 
+These apply only to the HTTP server (`--http`):
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `PORT` | `3001` | Port to listen on |
+| `HOST` | `127.0.0.1` (`0.0.0.0` with OAuth) | Address to listen on. Without `OAUTH_ENABLED=true` or `MCP_AUTH_TOKEN`, the server refuses to start on anything but this computer's own address |
+| `MCP_AUTH_TOKEN` | none | Shared token that callers must send as `Authorization: Bearer <token>`. Not used when OAuth is on |
+| `CORS_ORIGIN` | `*` with OAuth or a token | A web origin allowed to call the server. With neither, only pages on this computer and this origin are allowed, and `*` is ignored |
+
+With neither OAuth nor a token, the HTTP server answers only requests addressed to `localhost`, `127.0.0.1` or `::1`. To put it behind a tunnel or reverse proxy, set one of them.
+
+🔐 OAuth mode
+These apply only to the HTTP server (`--http`) with `OAUTH_ENABLED=true`. Despite their names, the `STYTCH_` variables are the ones to set for Auth0 too:
+
+| Variable | Required | Description |
+| :--- | :--- | :--- |
+| `STYTCH_PROJECT_DOMAIN` | **Yes** | The provider's issuer URL with no trailing slash, such as `https://your-tenant.auth0.com` |
+| `STYTCH_PROJECT_ID` | **Yes** | The audience that access tokens must be for. In Auth0, your API's identifier |
+| `STYTCH_JWKS_URI` | Optional | Where the provider publishes its signing keys. Defaults to `/.well-known/jwks.json` on the issuer |
+| `AUTH0_MANAGEMENT_CLIENT_ID` | For `/register` | Client ID of an Auth0 application allowed to call the Management API, with the `create:clients`, `update:clients`, `read:connections` and `update:connections` scopes |
+| `AUTH0_MANAGEMENT_CLIENT_SECRET` | For `/register` | That application's client secret |
+| `OAUTH_REDIRECT_ORIGINS` | Optional | Comma-separated origins that clients may send users back to after sign-in. Defaults to `https://claude.ai`, which covers Claude on the web, desktop and mobile. An origin must use HTTPS, except on the user's own computer |
+
+Without the two `AUTH0_MANAGEMENT_` variables, clients can't register themselves: `/register` answers 503.
+
+`/register` needs no sign-in, so it only creates clients whose `redirect_uris` are all on `OAUTH_REDIRECT_ORIGINS`, and at most 10 per address and 30 in total every 15 minutes. Setting the variable replaces the default. Claude Code signs in through a random port on `localhost`; to allow it as well, use `OAUTH_REDIRECT_ORIGINS=https://claude.ai,http://localhost`. A `http://localhost` entry without a port allows every port.
+
+JWT access tokens must be signed by the provider and issued for `STYTCH_PROJECT_ID`. Opaque access tokens are checked with the provider's `/userinfo`, which doesn't say what a token was issued for, so the server accepts an opaque token issued to **any** application in the same tenant. Use a tenant where every user and application may use your App Store Connect key.
+
 💻 Local Development
 If you want to contribute or modify the source code locally:
 

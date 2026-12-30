@@ -44,7 +44,19 @@ Error: `google-oauth2 does not exist or is not a domain connection`
 2. Make sure your tenant has at least one database connection enabled
 3. Set default connection if needed
 
-## 4. Test the Configuration
+## 4. Give the Server Management API Credentials
+
+`/register` creates clients through the Auth0 Management API.
+
+1. Go to **Auth0 Dashboard** → **Applications** and create a **Machine to Machine** application
+2. Authorize it for the **Auth0 Management API** with the scopes `create:clients`, `update:clients`, `read:connections` and `update:connections`
+3. Set its credentials on the server as `AUTH0_MANAGEMENT_CLIENT_ID` and `AUTH0_MANAGEMENT_CLIENT_SECRET`
+
+`/register` only creates clients that redirect to `https://claude.ai`. For Claude Code or another client, set `OAUTH_REDIRECT_ORIGINS`.
+
+Without the credentials, `/register` answers 503. The other variables are under "OAuth mode" in the [README](README.md).
+
+## 5. Test the Configuration
 
 Once configured, Claude iOS should be able to:
 1. Discover OAuth endpoints at `https://asconnect.abundancecoach.ai/.well-known/oauth-authorization-server`

@@ -18,11 +18,15 @@ import {
   AuthContext, 
   ProtectedResourceMetadata 
 } from '../auth/types.js'
+import { allowedRedirectUris, parseRedirectOrigins } from '../auth/redirects.js'
+import { describeAuth0Error, describeError, describeMcpRequest } from '../logging.js'
+import { hasBearerToken, isLocalRequest, isLoopbackHost } from './access.js'
 import { InMemoryEventStore } from '@modelcontextprotocol/sdk/examples/shared/inMemoryEventStore.js'
 import fetch from 'node-fetch'
 
 export interface HttpTransportConfig {
   port: number
+  /** Defaults to 0.0.0.0 with OAuth and 127.0.0.1 without. */
   host?: string
   cors?: {
     origin?: string | string[]
@@ -33,6 +37,8 @@ export interface HttpTransportConfig {
     max?: number
   }
   oauth?: OAuthConfig
+  /** Shared bearer token that callers must send. Used only when OAuth is off. */
+  authToken?: string
 }
 
 export interface McpServerFactory {
@@ -54,15 +60,26 @@ export class HttpTransport {
   private authenticator?: OAuth2Authenticator
   private mcpServerFactory?: McpServerFactory
   private transports = new Map<string, StreamableHTTPServerTransport>()
+  private redirectOrigins: string[]
 
   constructor(private config: HttpTransportConfig) {
     this.app = express()
+    this.redirectOrigins = config.oauth?.redirectOrigins ?? parseRedirectOrigins()
     this.setupMiddleware()
     this.setupRoutes()
     
     if (config.oauth?.enabled) {
       this.authenticator = new OAuth2Authenticator(config.oauth)
     }
+  }
+
+  /** Whether callers have to identify themselves, through OAuth or the shared token. */
+  private get checksCaller(): boolean {
+    return Boolean(this.config.oauth?.enabled || this.config.authToken)
+  }
+
+  private get host(): string {
+    return this.config.host || (this.config.oauth?.enabled ? '0.0.0.0' : '127.0.0.1')
   }
 
   /**
@@ -72,15 +89,30 @@ export class HttpTransport {
     // Trust proxy for ngrok/reverse proxy support
     this.app.set('trust proxy', 1)
     
+    // With no caller check, only this computer may call: refuse everything else before CORS
+    // answers it, preflights included.
+    if (!this.checksCaller) {
+      const configured = this.config.cors?.origin ?? []
+      const allowedOrigins = Array.isArray(configured) ? configured : [configured]
+      this.app.use((req: Request, res: Response, next: NextFunction) => {
+        if (isLocalRequest(req.headers, allowedOrigins)) return next()
+        console.warn(`🚫 Refused ${req.method} ${req.path}: Host or Origin is not this computer`)
+        res.status(403).json({
+          error: 'Forbidden: without OAUTH_ENABLED or MCP_AUTH_TOKEN, this server only answers requests from this computer'
+        })
+      })
+    }
+
     // Security headers
     this.app.use(helmet({
       contentSecurityPolicy: false,
       crossOriginEmbedderPolicy: false,
     }))
     
-    // CORS
+    // CORS. With no caller check, the guard above has already vetted the origin, so reflect it
+    // and never send the wildcard.
     this.app.use(cors({
-      origin: this.config.cors?.origin || true,
+      origin: this.checksCaller ? this.config.cors?.origin || true : true,
       credentials: this.config.cors?.credentials || true,
       methods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'mcp-session-id', 'last-event-id']
@@ -104,7 +136,7 @@ export class HttpTransport {
       const timestamp = new Date().toISOString()
       console.log(`${timestamp} ${req.method} ${req.path}`)
       if (req.method === 'POST' && req.path.includes('/mcp')) {
-        console.log(`  ↳ MCP Request Body:`, JSON.stringify(req.body, null, 2))
+        console.log(`  ↳ MCP request: ${describeMcpRequest(req.body)}`)
       }
       next()
     })
@@ -189,16 +221,27 @@ export class HttpTransport {
     
     // OAuth proxy endpoints (if OAuth is enabled)
     if (this.config.oauth?.enabled) {
-      // OIDC Dynamic Client Registration proxy endpoint
-      this.app.post('/register', this.handleOidcRegistration.bind(this))
-      
-      // IMPORTANT: Block Auth0's native DCR endpoint to prevent Generic client creation
-      this.app.post('/oidc/register', (req: Request, res: Response) => {
-        console.warn('⚠️ BLOCKED: Attempt to use Auth0 DCR endpoint which creates Generic clients')
-        console.warn('   Redirecting to our /register endpoint which creates SPA clients')
-        // Redirect to our registration handler
-        this.handleOidcRegistration(req, res)
+      // OIDC Dynamic Client Registration proxy endpoint. Auth0's own path, /oidc/register, gets
+      // the same handler, as Auth0 would create Generic clients instead of SPA clients.
+      //
+      // Each registration that passes the checks creates a client in the Auth0 tenant, so few are
+      // allowed: per address, and in total because a caller that reaches this server without a
+      // proxy can claim any address in X-Forwarded-For.
+      const limitRegistrations = (max: number, shared: boolean) => rateLimit({
+        windowMs: 15 * 60 * 1000,
+        max,
+        ...(shared ? { keyGenerator: () => 'everyone' } : {}),
+        message: { error: 'too_many_requests', error_description: 'Too many client registrations, try again later' },
+        standardHeaders: true,
+        legacyHeaders: false
       })
+      this.app.post(
+        ['/register', '/oidc/register'],
+        this.checkRegistration.bind(this),
+        limitRegistrations(10, false),
+        limitRegistrations(30, true),
+        this.handleOidcRegistration.bind(this)
+      )
       
       // Proxy authorization endpoint (like KMSmcp does)
       this.app.get('/authorize', (req: Request, res: Response) => {
@@ -228,7 +271,7 @@ export class HttpTransport {
         }
         
         const auth0Url = `${this.config.oauth!.issuer}/authorize?${queryParams}`
-        console.log('🔀 Proxying authorization to Auth0:', auth0Url)
+        console.log('🔀 Proxying authorization to Auth0')
         res.redirect(auth0Url)
       })
       
@@ -247,7 +290,7 @@ export class HttpTransport {
           const tokenData = await tokenResponse.json()
           res.status(tokenResponse.status).json(tokenData)
         } catch (error) {
-          console.error('Token proxy error:', error)
+          console.error('Token proxy error:', describeError(error))
           res.status(500).json({ error: 'Token exchange failed' })
         }
       })
@@ -255,33 +298,32 @@ export class HttpTransport {
 
     // MCP endpoints using proper SDK StreamableHTTPServerTransport
     // Register at both root (/) and /mcp paths for compatibility
-    if (this.config.oauth?.enabled) {
-      // Root path (for Claude)
-      this.app.post('/', this.authenticateRequest.bind(this), this.handleMcpPostRequest.bind(this))
-      this.app.get('/', this.authenticateRequest.bind(this), this.handleMcpGetRequest.bind(this))
-      this.app.delete('/', this.authenticateRequest.bind(this), this.handleMcpDeleteRequest.bind(this))
-      // /mcp path (for compatibility)
-      this.app.post('/mcp', this.authenticateRequest.bind(this), this.handleMcpPostRequest.bind(this))
-      this.app.get('/mcp', this.authenticateRequest.bind(this), this.handleMcpGetRequest.bind(this))
-      this.app.delete('/mcp', this.authenticateRequest.bind(this), this.handleMcpDeleteRequest.bind(this))
-    } else {
-      // Root path (for Claude)
-      this.app.post('/', this.handleMcpPostRequest.bind(this))
-      this.app.get('/', this.handleMcpGetRequest.bind(this))
-      this.app.delete('/', this.handleMcpDeleteRequest.bind(this))
-      // /mcp path (for compatibility)
-      this.app.post('/mcp', this.handleMcpPostRequest.bind(this))
-      this.app.get('/mcp', this.handleMcpGetRequest.bind(this))
-      this.app.delete('/mcp', this.handleMcpDeleteRequest.bind(this))
+    const checkCaller = this.config.oauth?.enabled
+      ? this.authenticateRequest.bind(this)
+      : this.checkAuthToken.bind(this)
+    for (const path of ['/', '/mcp']) {
+      this.app.post(path, checkCaller, this.handleMcpPostRequest.bind(this))
+      this.app.get(path, checkCaller, this.handleMcpGetRequest.bind(this))
+      this.app.delete(path, checkCaller, this.handleMcpDeleteRequest.bind(this))
     }
 
     // Error handler
     this.app.use((err: any, req: Request, res: Response, next: NextFunction) => {
-      console.error('HTTP Transport Error:', err)
+      console.error('HTTP Transport Error:', describeError(err))
       if (!res.headersSent) {
         res.status(500).json({ error: 'Internal server error' })
       }
     })
+  }
+
+  /**
+   * Check the shared bearer token, if one is set. Without one, the guard in setupMiddleware
+   * has already limited callers to this computer.
+   */
+  private checkAuthToken(req: Request, res: Response, next: NextFunction): void {
+    const { authToken } = this.config
+    if (!authToken || hasBearerToken(req.headers.authorization, authToken)) return next()
+    res.status(401).set('WWW-Authenticate', 'Bearer').json({ error: 'Missing or wrong bearer token' })
   }
 
   /**
@@ -292,20 +334,12 @@ export class HttpTransport {
       return next()
     }
 
-    // Log request source information
-    const clientInfo = {
-      ip: req.ip || req.socket.remoteAddress,
-      userAgent: req.headers['user-agent'],
-      origin: req.headers.origin,
-      referer: req.headers.referer,
-      xForwardedFor: req.headers['x-forwarded-for'],
-      xRealIp: req.headers['x-real-ip']
-    }
+    const caller = `${req.ip || req.socket.remoteAddress} (${req.headers['user-agent'] || 'no user agent'})`
 
     try {
       const authHeader = req.headers.authorization
       if (!authHeader) {
-        console.log('🚫 Missing Authorization header from:', clientInfo)
+        console.log(`🚫 Missing Authorization header from ${caller}`)
         // CRITICAL: Send WWW-Authenticate header to trigger OAuth discovery
         // This tells Claude WHERE to find the OAuth configuration
         const serverUrl = `https://${req.get('host')}`
@@ -319,8 +353,7 @@ export class HttpTransport {
       req.auth = authContext
       next()
     } catch (error) {
-      console.error('❌ Authentication failed from:', clientInfo)
-      console.error('   Error details:', error)
+      console.error(`❌ Authentication failed from ${caller}: ${describeError(error)}`)
       const serverUrl = `https://${req.get('host')}`
       res.status(401)
         .set('WWW-Authenticate', `Bearer realm="${serverUrl}", as_uri="${serverUrl}"`)
@@ -357,7 +390,7 @@ export class HttpTransport {
       console.log(sessionId ? `Received MCP POST request for session: ${sessionId}` : 'Received MCP POST request')
 
       if (this.config.oauth?.enabled && req.auth) {
-        console.log('✅ Authenticated user:', req.auth?.user?.id || req.auth.user)
+        console.log('✅ Authenticated user:', req.auth.user?.id)
       }
 
       let transport: StreamableHTTPServerTransport | undefined
@@ -488,7 +521,7 @@ export class HttpTransport {
       }
 
       if (this.config.oauth?.enabled && req.auth) {
-        console.log('Authenticated SSE connection from user:', req.auth.user?.id || req.auth.user)
+        console.log('Authenticated SSE connection from user:', req.auth.user?.id)
       }
 
       // Check for Last-Event-ID header for resumability
@@ -562,13 +595,20 @@ export class HttpTransport {
    * Start HTTP server
    */
   async start(): Promise<void> {
+    if (!this.checksCaller && !isLoopbackHost(this.host)) {
+      throw new Error(
+        `Refusing to listen on ${this.host} with no caller check: anyone who can reach it could use your App Store Connect key. ` +
+        'Set MCP_AUTH_TOKEN or OAUTH_ENABLED=true, or unset HOST to listen on 127.0.0.1.'
+      )
+    }
+
     return new Promise((resolve, reject) => {
       try {
         this.server = createServer(this.app)
         
-        this.server.listen(this.config.port, this.config.host || '0.0.0.0', () => {
-          console.log(`🌐 Apple Store Connect MCP HTTP Transport listening on ${this.config.host || '0.0.0.0'}:${this.config.port}`)
-          console.log(`📡 MCP endpoint: http://${this.config.host || 'localhost'}:${this.config.port}/mcp`)
+        this.server.listen(this.config.port, this.host, () => {
+          console.log(`🌐 Apple Store Connect MCP HTTP Transport listening on ${this.host}:${this.config.port}`)
+          console.log(`📡 MCP endpoint: http://${this.host}:${this.config.port}/mcp`)
           if (this.config.oauth?.enabled) {
             console.log(`🔐 OAuth enabled with issuer: ${this.config.oauth.issuer}`)
           }
@@ -610,34 +650,43 @@ export class HttpTransport {
   }
 
   /**
-   * Handle Dynamic Client Registration
+   * Refuse a client registration before it costs a call to Auth0
+   */
+  private checkRegistration(req: Request, res: Response, next: NextFunction): void {
+    const { managementClientId, managementClientSecret } = this.config.oauth!
+    if (!managementClientId || !managementClientSecret) {
+      console.error('❌ Client registration needs AUTH0_MANAGEMENT_CLIENT_ID and AUTH0_MANAGEMENT_CLIENT_SECRET')
+      res.status(503).json({
+        error: 'registration_not_configured',
+        error_description: 'Client registration is off: set AUTH0_MANAGEMENT_CLIENT_ID and AUTH0_MANAGEMENT_CLIENT_SECRET on the server'
+      })
+      return
+    }
+
+    if (!allowedRedirectUris(req.body?.redirect_uris, this.redirectOrigins)) {
+      console.warn('🚫 Refused a client registration: redirect_uris are not covered by OAUTH_REDIRECT_ORIGINS')
+      res.status(400).json({
+        error: 'invalid_redirect_uri',
+        error_description: `redirect_uris must be on: ${this.redirectOrigins.join(', ')}. To allow others, set OAUTH_REDIRECT_ORIGINS on the server`
+      })
+      return
+    }
+
+    next()
+  }
+
+  /**
+   * Handle Dynamic Client Registration, once checkRegistration has let it through
    * Creates SPA clients via Management API (NOT Generic clients via DCR)
    */
   private async handleOidcRegistration(req: Request, res: Response): Promise<void> {
     try {
       console.log('🔐 Dynamic Client Registration request received')
-      console.log('📍 Endpoint hit:', req.originalUrl || req.url)
-      console.log('🔍 User-Agent:', req.headers['user-agent'])
-      console.log('📋 Full headers:', JSON.stringify(req.headers, null, 2))
-      console.log('📦 Request body:', JSON.stringify(req.body, null, 2))
       
-      // Check if this is coming from Claude or a test
-      const isFromClaude = req.headers['user-agent']?.includes('Claude') || 
-                          req.headers['user-agent']?.includes('python-httpx')
-      console.log('🤖 Request from Claude?', isFromClaude)
-      
-      const { client_name, redirect_uris, token_endpoint_auth_method } = req.body
-      
-      // Log what Claude is requesting
-      if (token_endpoint_auth_method) {
-        console.log('⚠️ Claude requested token_endpoint_auth_method:', token_endpoint_auth_method)
-      }
-      
-      // Management API credentials for creating clients
-      const MANAGEMENT_API_CLIENT = {
-        client_id: '1O03edTKfEJNTg59CF29XcOTLtnc6OHh',
-        client_secret: 'Sxbl5OaXjqfdb1NYlgFyfJr0afbynb6UOIsqFEZiQPxB98h6tRTfUmbRnJUHulQG'
-      }
+      const { client_name } = req.body
+      const redirectUris = allowedRedirectUris(req.body.redirect_uris, this.redirectOrigins)!
+      const redirectOrigins = [...new Set(redirectUris.map((uri) => new URL(uri).origin))]
+      const { managementClientId, managementClientSecret } = this.config.oauth!
       
       // Get Management API token with proper scopes
       console.log('🔑 Getting Management API token...')
@@ -645,8 +694,8 @@ export class HttpTransport {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          client_id: MANAGEMENT_API_CLIENT.client_id,
-          client_secret: MANAGEMENT_API_CLIENT.client_secret,
+          client_id: managementClientId,
+          client_secret: managementClientSecret,
           audience: `${this.config.oauth!.issuer}/api/v2/`,
           grant_type: 'client_credentials',
           scope: 'create:clients update:clients read:connections update:connections'
@@ -655,7 +704,7 @@ export class HttpTransport {
       
       const tokenData = await tokenResponse.json() as any
       if (!tokenResponse.ok) {
-        console.error('❌ Failed to get Management API token:', tokenData)
+        console.error('❌ Failed to get Management API token:', describeAuth0Error(tokenResponse.status, tokenData))
         res.status(500).json({ error: 'Failed to get management token' })
         return
       }
@@ -666,20 +715,20 @@ export class HttpTransport {
       const clientPayload = {
         name: client_name || 'Claude MCP Client',
         app_type: 'spa', // CRITICAL: Must be 'spa' not 'regular_web' or 'native'
-        callbacks: redirect_uris || ['https://claude.ai/api/mcp/auth_callback'],
-        allowed_origins: redirect_uris?.map((uri: string) => new URL(uri).origin) || ['https://claude.ai'],
-        web_origins: redirect_uris?.map((uri: string) => new URL(uri).origin) || ['https://claude.ai'],
-        allowed_logout_urls: redirect_uris?.map((uri: string) => new URL(uri).origin) || ['https://claude.ai'],
+        callbacks: redirectUris,
+        allowed_origins: redirectOrigins,
+        web_origins: redirectOrigins,
+        allowed_logout_urls: redirectOrigins,
         grant_types: ['authorization_code', 'refresh_token'],
         jwt_configuration: {
           alg: 'RS256'
         },
         token_endpoint_auth_method: 'none', // SPA clients are public
         oidc_conformant: true,
-        is_first_party: true // Mark as first party
+        // A third-party client couldn't sign anyone in: Auth0 gives it only domain-level
+        // connections, and no access to the API without a client grant.
+        is_first_party: true
       }
-      
-      console.log('📤 Sending client creation payload:', JSON.stringify(clientPayload, null, 2))
       
       const createClientResponse = await fetch(`${this.config.oauth!.issuer}/api/v2/clients`, {
         method: 'POST',
@@ -692,20 +741,13 @@ export class HttpTransport {
       
       const clientData = await createClientResponse.json() as any
       if (!createClientResponse.ok) {
-        console.error('❌ Failed to create SPA client:', clientData)
+        console.error('❌ Failed to create SPA client:', describeAuth0Error(createClientResponse.status, clientData))
         res.status(500).json({ error: 'Failed to create client' })
         return
       }
       
-      // LOG THE FULL RESPONSE TO DEBUG WHY IT'S GENERIC
-      console.log('🔍 FULL AUTH0 RESPONSE:')
-      console.log(JSON.stringify(clientData, null, 2))
-      
-      console.log('✅ Client created successfully:', clientData.client_id)
-      console.log('📌 App type returned:', clientData.app_type)
-      console.log('📌 Token endpoint auth method:', clientData.token_endpoint_auth_method)
-      console.log('📌 Grant types:', clientData.grant_types)
-      console.log('📌 Is first party:', clientData.is_first_party)
+      // clientData can hold a client secret: log only the fields named here.
+      console.log(`✅ Client created: ${clientData.client_id} (${clientData.app_type})`)
       
       // Verify the client was created as SPA
       if (clientData.app_type !== 'spa') {
@@ -773,10 +815,9 @@ export class HttpTransport {
                   console.log(`✅ ${connection.name} enabled for client!`)
                   enabledCount++
                 } else {
-                  const error = await updateResponse.json()
-                  console.error(`❌ Failed to enable ${connection.name}:`, error)
                   // CRITICAL: Don't continue if we can't enable connections
-                  throw new Error(`Failed to enable ${connection.name}: ${JSON.stringify(error)}`)
+                  const error = await updateResponse.json()
+                  throw new Error(`Failed to enable ${connection.name}: ${describeAuth0Error(updateResponse.status, error)}`)
                 }
               } else {
                 console.log(`ℹ️ ${connection.name} already enabled for client`)
@@ -794,11 +835,10 @@ export class HttpTransport {
           connectionsEnabled = enabledCount > 0
           console.log(`📊 Connections enabled: ${enabledCount}/${targetConnections.length}`)
         } else {
-          console.error('❌ Failed to get connections:', await connResponse.text())
-          throw new Error('Failed to get connections list')
+          throw new Error(`Failed to get connections list: ${connResponse.status}`)
         }
       } catch (error) {
-        console.error('❌ Critical error enabling connections:', error)
+        console.error('❌ Critical error enabling connections:', describeError(error))
         // Delete the client if we can't enable connections
         console.log('🗑️ Deleting client since connections failed...')
         try {
@@ -813,7 +853,7 @@ export class HttpTransport {
           )
           console.log('✅ Client deleted')
         } catch (deleteError) {
-          console.error('❌ Failed to delete client:', deleteError)
+          console.error('❌ Failed to delete client:', describeError(deleteError))
         }
         res.status(500).json({ 
           error: 'registration_failed',
@@ -831,30 +871,6 @@ export class HttpTransport {
         return
       }
       
-      // Verify the client was created correctly
-      try {
-        const verifyResponse = await fetch(
-          `${this.config.oauth!.issuer}/api/v2/clients/${clientData.client_id}`,
-          {
-            headers: {
-              'Authorization': `Bearer ${tokenData.access_token}`
-            }
-          }
-        )
-        
-        if (verifyResponse.ok) {
-          const verifyData = await verifyResponse.json() as any
-          console.log('🔍 Final verification:')
-          console.log('  - Client Type:', verifyData.app_type)
-          console.log('  - Client ID:', verifyData.client_id)
-          console.log('  - Name:', verifyData.name)
-          console.log('  - Grant Types:', verifyData.grant_types)
-          console.log('  - First Party:', verifyData.is_first_party)
-        }
-      } catch (error) {
-        console.error('❌ Error verifying client:', error)
-      }
-      
       // Return response in DCR format
       const response = {
         client_id: clientData.client_id,
@@ -868,7 +884,7 @@ export class HttpTransport {
       
       res.json(response)
     } catch (error) {
-      console.error('❌ Registration error:', error)
+      console.error('❌ Registration error:', describeError(error))
       res.status(500).json({ error: 'Failed to register client' })
     }
   }
