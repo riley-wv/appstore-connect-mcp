@@ -9,6 +9,9 @@ export interface OAuthConfig {
   audience: string
   clientId?: string
   clientSecret?: string
+  /** Auth0 Management API credentials, which /register uses to create clients. */
+  managementClientId?: string
+  managementClientSecret?: string
   jwksUri?: string
   authorizationEndpoint?: string
   tokenEndpoint?: string

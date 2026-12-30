@@ -877,6 +877,8 @@ export async function main() {
       issuer: process.env.STYTCH_PROJECT_DOMAIN || 'https://test.stytch.com',
       audience: process.env.STYTCH_PROJECT_ID || 'default-audience',
       jwksUri: process.env.STYTCH_JWKS_URI || `${process.env.STYTCH_PROJECT_DOMAIN || 'https://test.stytch.com'}/.well-known/jwks.json`,
+      managementClientId: process.env.AUTH0_MANAGEMENT_CLIENT_ID?.trim(),
+      managementClientSecret: process.env.AUTH0_MANAGEMENT_CLIENT_SECRET?.trim(),
     } : undefined,
   });
 

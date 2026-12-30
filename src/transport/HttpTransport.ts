@@ -634,9 +634,14 @@ export class HttpTransport {
       }
       
       // Management API credentials for creating clients
-      const MANAGEMENT_API_CLIENT = {
-        client_id: '1O03edTKfEJNTg59CF29XcOTLtnc6OHh',
-        client_secret: 'Sxbl5OaXjqfdb1NYlgFyfJr0afbynb6UOIsqFEZiQPxB98h6tRTfUmbRnJUHulQG'
+      const { managementClientId, managementClientSecret } = this.config.oauth!
+      if (!managementClientId || !managementClientSecret) {
+        console.error('❌ Client registration needs AUTH0_MANAGEMENT_CLIENT_ID and AUTH0_MANAGEMENT_CLIENT_SECRET')
+        res.status(503).json({
+          error: 'registration_not_configured',
+          error_description: 'Client registration is off: set AUTH0_MANAGEMENT_CLIENT_ID and AUTH0_MANAGEMENT_CLIENT_SECRET on the server'
+        })
+        return
       }
       
       // Get Management API token with proper scopes
@@ -645,8 +650,8 @@ export class HttpTransport {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          client_id: MANAGEMENT_API_CLIENT.client_id,
-          client_secret: MANAGEMENT_API_CLIENT.client_secret,
+          client_id: managementClientId,
+          client_secret: managementClientSecret,
           audience: `${this.config.oauth!.issuer}/api/v2/`,
           grant_type: 'client_credentials',
           scope: 'create:clients update:clients read:connections update:connections'
