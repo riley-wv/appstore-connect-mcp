@@ -27,6 +27,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - In OAuth mode, an accepted token is no longer accepted from the cache after it expires, and the
   cache holds at most 1,000 tokens.
 
+Thanks to Bot2BotLabs (@Bot2BotLabs) - https://bot2botlabs.com for reporting these
+vulnerabilities.
+
 ### Added
 
 - `MCP_AUTH_TOKEN`: a shared bearer token for the HTTP server, for use without OAuth.
