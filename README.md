@@ -109,6 +109,17 @@ Once configured, try asking your AI assistant:
 | `APPLE_APP_STORE_ID` | Optional | Restrict tool scope to a specific App Store ID |
 | `OAUTH_ENABLED` | Optional | Set `true` if deploying as a remote server via OAuth 2.0 |
 
+These apply only to the HTTP server (`--http`):
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `PORT` | `3001` | Port to listen on |
+| `HOST` | `127.0.0.1` (`0.0.0.0` with OAuth) | Address to listen on. Without `OAUTH_ENABLED=true` or `MCP_AUTH_TOKEN`, the server refuses to start on anything but this computer's own address |
+| `MCP_AUTH_TOKEN` | none | Shared token that callers must send as `Authorization: Bearer <token>`. Not used when OAuth is on |
+| `CORS_ORIGIN` | `*` with OAuth or a token | A web origin allowed to call the server. With neither, only pages on this computer and this origin are allowed, and `*` is ignored |
+
+With neither OAuth nor a token, the HTTP server answers only requests addressed to `localhost`, `127.0.0.1` or `::1`. To put it behind a tunnel or reverse proxy, set one of them.
+
 🔐 OAuth mode
 These apply only to the HTTP server (`--http`) with `OAUTH_ENABLED=true`. Despite their names, the `STYTCH_` variables are the ones to set for Auth0 too:
 

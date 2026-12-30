@@ -18,11 +18,13 @@ import {
   AuthContext, 
   ProtectedResourceMetadata 
 } from '../auth/types.js'
+import { hasBearerToken, isLocalRequest, isLoopbackHost } from './access.js'
 import { InMemoryEventStore } from '@modelcontextprotocol/sdk/examples/shared/inMemoryEventStore.js'
 import fetch from 'node-fetch'
 
 export interface HttpTransportConfig {
   port: number
+  /** Defaults to 0.0.0.0 with OAuth and 127.0.0.1 without. */
   host?: string
   cors?: {
     origin?: string | string[]
@@ -33,6 +35,8 @@ export interface HttpTransportConfig {
     max?: number
   }
   oauth?: OAuthConfig
+  /** Shared bearer token that callers must send. Used only when OAuth is off. */
+  authToken?: string
 }
 
 export interface McpServerFactory {
@@ -65,6 +69,15 @@ export class HttpTransport {
     }
   }
 
+  /** Whether callers have to identify themselves, through OAuth or the shared token. */
+  private get checksCaller(): boolean {
+    return Boolean(this.config.oauth?.enabled || this.config.authToken)
+  }
+
+  private get host(): string {
+    return this.config.host || (this.config.oauth?.enabled ? '0.0.0.0' : '127.0.0.1')
+  }
+
   /**
    * Setup Express middleware
    */
@@ -72,15 +85,30 @@ export class HttpTransport {
     // Trust proxy for ngrok/reverse proxy support
     this.app.set('trust proxy', 1)
     
+    // With no caller check, only this computer may call: refuse everything else before CORS
+    // answers it, preflights included.
+    if (!this.checksCaller) {
+      const configured = this.config.cors?.origin ?? []
+      const allowedOrigins = Array.isArray(configured) ? configured : [configured]
+      this.app.use((req: Request, res: Response, next: NextFunction) => {
+        if (isLocalRequest(req.headers, allowedOrigins)) return next()
+        console.warn(`🚫 Refused ${req.method} ${req.path}: Host or Origin is not this computer`)
+        res.status(403).json({
+          error: 'Forbidden: without OAUTH_ENABLED or MCP_AUTH_TOKEN, this server only answers requests from this computer'
+        })
+      })
+    }
+
     // Security headers
     this.app.use(helmet({
       contentSecurityPolicy: false,
       crossOriginEmbedderPolicy: false,
     }))
     
-    // CORS
+    // CORS. With no caller check, the guard above has already vetted the origin, so reflect it
+    // and never send the wildcard.
     this.app.use(cors({
-      origin: this.config.cors?.origin || true,
+      origin: this.checksCaller ? this.config.cors?.origin || true : true,
       credentials: this.config.cors?.credentials || true,
       methods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'mcp-session-id', 'last-event-id']
@@ -255,24 +283,13 @@ export class HttpTransport {
 
     // MCP endpoints using proper SDK StreamableHTTPServerTransport
     // Register at both root (/) and /mcp paths for compatibility
-    if (this.config.oauth?.enabled) {
-      // Root path (for Claude)
-      this.app.post('/', this.authenticateRequest.bind(this), this.handleMcpPostRequest.bind(this))
-      this.app.get('/', this.authenticateRequest.bind(this), this.handleMcpGetRequest.bind(this))
-      this.app.delete('/', this.authenticateRequest.bind(this), this.handleMcpDeleteRequest.bind(this))
-      // /mcp path (for compatibility)
-      this.app.post('/mcp', this.authenticateRequest.bind(this), this.handleMcpPostRequest.bind(this))
-      this.app.get('/mcp', this.authenticateRequest.bind(this), this.handleMcpGetRequest.bind(this))
-      this.app.delete('/mcp', this.authenticateRequest.bind(this), this.handleMcpDeleteRequest.bind(this))
-    } else {
-      // Root path (for Claude)
-      this.app.post('/', this.handleMcpPostRequest.bind(this))
-      this.app.get('/', this.handleMcpGetRequest.bind(this))
-      this.app.delete('/', this.handleMcpDeleteRequest.bind(this))
-      // /mcp path (for compatibility)
-      this.app.post('/mcp', this.handleMcpPostRequest.bind(this))
-      this.app.get('/mcp', this.handleMcpGetRequest.bind(this))
-      this.app.delete('/mcp', this.handleMcpDeleteRequest.bind(this))
+    const checkCaller = this.config.oauth?.enabled
+      ? this.authenticateRequest.bind(this)
+      : this.checkAuthToken.bind(this)
+    for (const path of ['/', '/mcp']) {
+      this.app.post(path, checkCaller, this.handleMcpPostRequest.bind(this))
+      this.app.get(path, checkCaller, this.handleMcpGetRequest.bind(this))
+      this.app.delete(path, checkCaller, this.handleMcpDeleteRequest.bind(this))
     }
 
     // Error handler
@@ -282,6 +299,16 @@ export class HttpTransport {
         res.status(500).json({ error: 'Internal server error' })
       }
     })
+  }
+
+  /**
+   * Check the shared bearer token, if one is set. Without one, the guard in setupMiddleware
+   * has already limited callers to this computer.
+   */
+  private checkAuthToken(req: Request, res: Response, next: NextFunction): void {
+    const { authToken } = this.config
+    if (!authToken || hasBearerToken(req.headers.authorization, authToken)) return next()
+    res.status(401).set('WWW-Authenticate', 'Bearer').json({ error: 'Missing or wrong bearer token' })
   }
 
   /**
@@ -562,13 +589,20 @@ export class HttpTransport {
    * Start HTTP server
    */
   async start(): Promise<void> {
+    if (!this.checksCaller && !isLoopbackHost(this.host)) {
+      throw new Error(
+        `Refusing to listen on ${this.host} with no caller check: anyone who can reach it could use your App Store Connect key. ` +
+        'Set MCP_AUTH_TOKEN or OAUTH_ENABLED=true, or unset HOST to listen on 127.0.0.1.'
+      )
+    }
+
     return new Promise((resolve, reject) => {
       try {
         this.server = createServer(this.app)
         
-        this.server.listen(this.config.port, this.config.host || '0.0.0.0', () => {
-          console.log(`🌐 Apple Store Connect MCP HTTP Transport listening on ${this.config.host || '0.0.0.0'}:${this.config.port}`)
-          console.log(`📡 MCP endpoint: http://${this.config.host || 'localhost'}:${this.config.port}/mcp`)
+        this.server.listen(this.config.port, this.host, () => {
+          console.log(`🌐 Apple Store Connect MCP HTTP Transport listening on ${this.host}:${this.config.port}`)
+          console.log(`📡 MCP endpoint: http://${this.host}:${this.config.port}/mcp`)
           if (this.config.oauth?.enabled) {
             console.log(`🔐 OAuth enabled with issuer: ${this.config.oauth.issuer}`)
           }
