@@ -130,8 +130,11 @@ These apply only to the HTTP server (`--http`) with `OAUTH_ENABLED=true`. Despit
 | `STYTCH_JWKS_URI` | Optional | Where the provider publishes its signing keys. Defaults to `/.well-known/jwks.json` on the issuer |
 | `AUTH0_MANAGEMENT_CLIENT_ID` | For `/register` | Client ID of an Auth0 application allowed to call the Management API, with the `create:clients`, `update:clients`, `read:connections` and `update:connections` scopes |
 | `AUTH0_MANAGEMENT_CLIENT_SECRET` | For `/register` | That application's client secret |
+| `OAUTH_REDIRECT_ORIGINS` | Optional | Comma-separated origins that clients may send users back to after sign-in. Defaults to `https://claude.ai`, which covers Claude on the web, desktop and mobile. An origin must use HTTPS, except on the user's own computer |
 
 Without the two `AUTH0_MANAGEMENT_` variables, clients can't register themselves: `/register` answers 503.
+
+`/register` needs no sign-in, so it only creates clients whose `redirect_uris` are all on `OAUTH_REDIRECT_ORIGINS`, and at most 10 per address and 30 in total every 15 minutes. Setting the variable replaces the default. Claude Code signs in through a random port on `localhost`; to allow it as well, use `OAUTH_REDIRECT_ORIGINS=https://claude.ai,http://localhost`. A `http://localhost` entry without a port allows every port.
 
 JWT access tokens must be signed by the provider and issued for `STYTCH_PROJECT_ID`. Opaque access tokens are checked with the provider's `/userinfo`, which doesn't say what a token was issued for, so the server accepts an opaque token issued to **any** application in the same tenant. Use a tenant where every user and application may use your App Store Connect key.
 
