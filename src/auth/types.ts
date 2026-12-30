@@ -12,6 +12,8 @@ export interface OAuthConfig {
   /** Auth0 Management API credentials, which /register uses to create clients. */
   managementClientId?: string
   managementClientSecret?: string
+  /** Origins that clients registered through /register may redirect to. Defaults to Claude's. */
+  redirectOrigins?: string[]
   jwksUri?: string
   authorizationEndpoint?: string
   tokenEndpoint?: string

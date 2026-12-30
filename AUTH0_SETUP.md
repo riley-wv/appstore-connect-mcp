@@ -52,7 +52,9 @@ Error: `google-oauth2 does not exist or is not a domain connection`
 2. Authorize it for the **Auth0 Management API** with the scopes `create:clients`, `update:clients`, `read:connections` and `update:connections`
 3. Set its credentials on the server as `AUTH0_MANAGEMENT_CLIENT_ID` and `AUTH0_MANAGEMENT_CLIENT_SECRET`
 
-Without them, `/register` answers 503. The other variables are under "OAuth mode" in the [README](README.md).
+`/register` only creates clients that redirect to `https://claude.ai`. For Claude Code or another client, set `OAUTH_REDIRECT_ORIGINS`.
+
+Without the credentials, `/register` answers 503. The other variables are under "OAuth mode" in the [README](README.md).
 
 ## 5. Test the Configuration
 

@@ -15,6 +15,11 @@ import {
   TokenIntrospectionResponse,
   OAuthError
 } from './types.js'
+import { describeError } from '../logging.js'
+
+/** How long an accepted token is trusted without checking it again, unless it expires sooner. */
+const CACHE_MS = 5 * 60 * 1000
+const MAX_CACHED_TOKENS = 1000
 
 /**
  * Whether a token is a signed JWT: three parts separated by dots. Auth0's opaque tokens have
@@ -74,26 +79,39 @@ export class OAuth2Authenticator {
         context = await this.validateJWT(token)
         console.log('✅ JWT validation successful')
       } catch (error) {
-        console.error('❌ JWT validation failed:', error instanceof Error ? error.message : String(error))
+        console.error('❌ JWT validation failed:', describeError(error))
         throw this.createAuthError('invalid_token', 'JWT validation failed')
       }
     } else {
       try {
         context = await this.validateOpaqueToken(token)
       } catch (opaqueError) {
-        console.error('❌ Opaque token validation failed:', opaqueError instanceof Error ? opaqueError.message : String(opaqueError))
-        console.error('   Token preview:', token.substring(0, 20) + '...')
+        console.error('❌ Opaque token validation failed:', describeError(opaqueError))
         throw this.createAuthError('invalid_token', 'Opaque token validation failed')
       }
     }
 
-    // Cache successful authentication for 5 minutes
-    this.cache.set(token, {
-      context,
-      expires: Date.now() + 300000
-    })
-
+    this.remember(token, context)
     return context
+  }
+
+  /**
+   * Cache an accepted token until it expires, for 5 minutes at most
+   */
+  private remember(token: string, context: AuthContext): void {
+    const now = Date.now()
+    for (const [cachedToken, { expires }] of this.cache) {
+      if (expires <= now) this.cache.delete(cachedToken)
+    }
+
+    const expires = Math.min(now + CACHE_MS, context.token?.expiresAt?.getTime() ?? Infinity)
+    if (expires <= now) return
+
+    // A Map keeps insertion order, so the first key is the oldest.
+    if (this.cache.size >= MAX_CACHED_TOKENS) {
+      this.cache.delete(this.cache.keys().next().value!)
+    }
+    this.cache.set(token, { context, expires })
   }
 
   /**
@@ -144,7 +162,7 @@ export class OAuth2Authenticator {
             type: 'Bearer',
             value: token,
             scope: payload.scope,
-            expiresAt: new Date(payload.exp * 1000)
+            expiresAt: payload.exp ? new Date(payload.exp * 1000) : undefined
           },
           client: payload.client_id ? {
             id: payload.client_id
@@ -194,16 +212,11 @@ export class OAuth2Authenticator {
       })
 
       if (!response.ok) {
-        const errorText = await response.text()
-        console.error(`❌ Auth0 userinfo validation failed: ${response.status} ${errorText}`)
         throw new Error(`Token validation failed: ${response.status} ${response.statusText}`)
       }
 
       const userInfo = await response.json() as any
       console.log(`✅ Token validation successful via Auth0 userinfo endpoint`)
-      console.log(`  ↳ User ID: ${userInfo.sub}`)
-      console.log(`  ↳ Email: ${userInfo.email || 'N/A'}`)
-      console.log(`  ↳ Name: ${userInfo.name || 'N/A'}`)
 
       return {
         isAuthenticated: true,
@@ -221,7 +234,7 @@ export class OAuth2Authenticator {
         }
       }
     } catch (error) {
-      console.error(`❌ Token validation via Auth0 userinfo failed:`, error instanceof Error ? error.message : String(error))
+      console.error(`❌ Token validation via Auth0 userinfo failed:`, describeError(error))
       throw new Error('Token validation failed')
     }
   }
