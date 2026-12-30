@@ -6,6 +6,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- The HTTP server (`--http`) no longer accepts calls from the network or from other websites
+  when OAuth is off. Before, it listened on every interface with no caller check, so anyone who
+  could reach it could use your App Store Connect key. The default stdio mode was not affected.
+  Without OAuth it now listens on `127.0.0.1`, and refuses requests whose `Host` or `Origin` is
+  not this computer.
+
+### Added
+
+- `MCP_AUTH_TOKEN`: a shared bearer token for the HTTP server, for use without OAuth.
+
+### Changed
+
+- The HTTP server refuses to start on a `HOST` other than this computer's unless
+  `MCP_AUTH_TOKEN` or `OAUTH_ENABLED=true` is set. If you copied `HOST=0.0.0.0` from
+  `.env.example`, remove it or set a token.
+
 ## [1.1.0]
 
 ### Added
