@@ -1,6 +1,6 @@
 {
   "name": "@rileywebb.dev/appstore-connect-mcp",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Apple Store Connect MCP Server with OAuth authentication support for Claude Desktop/iOS",
   "main": "dist/index.js",
   "bin": {

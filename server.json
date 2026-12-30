@@ -3,7 +3,7 @@
   "name": "io.github.riley-wv/appstore-connect-mcp",
   "title": "App Store Connect",
   "description": "MCP server for the App Store Connect API: apps, TestFlight builds, reviews, sales and analytics.",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "websiteUrl": "https://github.com/riley-wv/appstore-connect-mcp",
   "repository": {
     "url": "https://github.com/riley-wv/appstore-connect-mcp",
@@ -14,7 +14,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@rileywebb.dev/appstore-connect-mcp",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "transport": {
         "type": "stdio"
       },
