@@ -867,7 +867,8 @@ export async function main() {
   console.log('🌐 Starting HTTP transport...');
   const httpTransport = new HttpTransport({
     port: parseInt(process.env.PORT || '3001', 10),
-    host: process.env.HOST || '0.0.0.0',
+    host: process.env.HOST,
+    authToken: process.env.MCP_AUTH_TOKEN?.trim(),
     cors: {
       origin: process.env.CORS_ORIGIN || '*',
       credentials: true,
@@ -893,7 +894,7 @@ export async function main() {
       console.log(`👥 OAuth Audience: ${process.env.STYTCH_PROJECT_ID}`);
     }
   } catch (error) {
-    console.error('❌ Failed to start server:', error);
+    console.error('❌ Failed to start server:', error instanceof Error ? error.message : error);
     process.exit(1);
   }
 

@@ -33,6 +33,12 @@ Required environment:
   APPLE_KEY_ID, APPLE_ISSUER_ID, APPLE_PRIVATE_KEY (PEM text or base64)
 Optional:
   APPLE_BUNDLE_ID, APPLE_APP_STORE_ID
+HTTP server only (it also requires APPLE_BUNDLE_ID):
+  PORT             default 3001
+  HOST             default 127.0.0.1, or 0.0.0.0 with OAUTH_ENABLED=true; any address other
+                   than this computer's needs MCP_AUTH_TOKEN or OAUTH_ENABLED=true
+  MCP_AUTH_TOKEN   shared token that callers send as "Authorization: Bearer <token>"
+  CORS_ORIGIN      web origin allowed to call the server
 `);
   process.exit(0);
 }
