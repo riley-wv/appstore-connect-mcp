@@ -6,13 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.1.1]
+
 ### Security
 
 - The HTTP server (`--http`) no longer accepts calls from the network or from other websites
   when OAuth is off. Before, it listened on every interface with no caller check, so anyone who
   could reach it could use your App Store Connect key. The default stdio mode was not affected.
   Without OAuth it now listens on `127.0.0.1`, and refuses requests whose `Host` or `Origin` is
-  not this computer.
+  not this computer. Reported by Bot2Bot Labs (@Bot2BotLabs) - https://bot2botlabs.com
 - The Auth0 Management API credentials that `POST /register` uses in OAuth mode are no longer in
   the source. They come from `AUTH0_MANAGEMENT_CLIENT_ID` and `AUTH0_MANAGEMENT_CLIENT_SECRET`,
   and `/register` answers 503 without them. Versions up to 1.1.0 contain the old credentials.
@@ -78,6 +80,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Published as `@rileywebb.dev/appstore-connect-mcp` (was `@ryaker/appstore-connect-mcp`).
 
-[Unreleased]: https://github.com/riley-wv/appstore-connect-mcp/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/riley-wv/appstore-connect-mcp/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/riley-wv/appstore-connect-mcp/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/riley-wv/appstore-connect-mcp/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/riley-wv/appstore-connect-mcp/releases/tag/v1.0.1
