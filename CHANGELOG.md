@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.1.2]
+
 ### Added
 
 - App Review tools, for fixing a rejection and resubmitting: `get_review_status`,
@@ -101,7 +103,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Published as `@rileywebb.dev/appstore-connect-mcp` (was `@ryaker/appstore-connect-mcp`).
 
-[Unreleased]: https://github.com/riley-wv/appstore-connect-mcp/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/riley-wv/appstore-connect-mcp/compare/v1.1.2...HEAD
+[1.1.2]: https://github.com/riley-wv/appstore-connect-mcp/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/riley-wv/appstore-connect-mcp/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/riley-wv/appstore-connect-mcp/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/riley-wv/appstore-connect-mcp/releases/tag/v1.0.1
