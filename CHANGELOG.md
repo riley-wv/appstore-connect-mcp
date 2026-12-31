@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `get_review_status` and `submit_for_review` no longer fail with "You cannot include
+  appStoreVersionExperiment and appStoreVersionExperimentV2 at the same time" when the app has an
+  open submission.
+
 ## [1.1.2]
 
 ### Added

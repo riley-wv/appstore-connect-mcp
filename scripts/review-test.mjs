@@ -35,6 +35,18 @@ console.log = console.error = () => {};
 
 // Apple's side: `routes` maps "METHOD /path" to an answer, and every request is recorded.
 const API = "https://api.appstoreconnect.apple.com";
+const experimentClash = {
+  status: 400,
+  json: {
+    errors: [
+      {
+        status: "400",
+        code: "PARAMETER_ERROR.INVALID",
+        detail: "You cannot include appStoreVersionExperiment and appStoreVersionExperimentV2 at the same time",
+      },
+    ],
+  },
+};
 let routes = {};
 let requests = [];
 globalThis.fetch = async (input, init = {}) => {
@@ -43,7 +55,10 @@ globalThis.fetch = async (input, init = {}) => {
   const key = `${method} ${url.origin === API ? "" : url.origin}${url.pathname}`;
   const body = typeof init.body === "string" ? JSON.parse(init.body) : init.body;
   requests.push({ key, query: url.searchParams, headers: init.headers ?? {}, body });
-  const { status = 200, json } = routes[key] ?? {
+  const include = url.searchParams.get("include")?.split(",") ?? [];
+  // Apple refuses these two together, whatever the submission holds.
+  const clash = ["appStoreVersionExperiment", "appStoreVersionExperimentV2"].every((name) => include.includes(name));
+  const { status = 200, json } = clash ? experimentClash : routes[key] ?? {
     status: 404,
     json: { errors: [{ status: "404", code: "NOT_FOUND", title: "Not found", detail: `No ${key}` }] },
   };
@@ -162,6 +177,26 @@ const conflict = {
     check(text.includes(part), `get_review_status doesn't mention "${part}": ${text}`);
   }
   check(!requests[0].query.get("filter[state]").split(",").includes("COMPLETE"), "get_review_status asks for finished submissions");
+
+  const experiment = { type: "appStoreVersionExperiments", id: "e1" };
+  const tested = await call("get_review_status", { appId: "app1" }, {
+    ...answers,
+    "GET /v1/reviewSubmissions/s1/items": {
+      json: {
+        data: [
+          {
+            type: "reviewSubmissionItems",
+            id: "i2",
+            attributes: { state: "REJECTED" },
+            relationships: { appStoreVersionExperimentV2: { data: experiment } },
+          },
+        ],
+        included: [{ ...experiment, attributes: { name: "New icon", state: "REJECTED" } }],
+      },
+    },
+  });
+  check(tested.text.includes("REJECTED: appStoreVersionExperimentV2 New icon"), `an experiment under review: ${tested.text}`);
+
   const none = await call("get_review_status", { appId: "app1" }, { "GET /v1/apps/app1/reviewSubmissions": { json: { data: [] } } });
   check(none.text.includes("no open App Review submissions"), `no submissions: ${none.text}`);
 }
