@@ -82,6 +82,8 @@ JSON
 
 ✈️ TestFlight Integration: List builds, manage beta testing groups, and add/remove beta testers.
 
+🔎 App Review: See what was rejected, fix it and resubmit.
+
 💬 Customer Reviews: Read, summarize, and draft responses to user reviews.
 
 📊 Analytics & Sales: Retrieve unit downloads, revenue metrics, and regional performance.
@@ -98,6 +100,20 @@ Once configured, try asking your AI assistant:
 "Update the release notes for version 1.2.0 in English (US)."
 
 "Give me a summary of app downloads for the past 14 days."
+
+🔎 Fixing an App Review rejection
+Apple's API says *what* was rejected but not *why*: it has no access to App Review's messages. Copy the message from App Store Connect (**Apps** ➔ **View App Review Issues & Messages**) into your chat. Replies to App Review are sent there too.
+
+| Step | Tool |
+| :--- | :--- |
+| See open submissions and rejected items | `get_review_status` |
+| Read or change the contact, demo account and reviewer notes | `get_review_details`, `update_review_details` |
+| Upload a demo video or document (not over HTTP) | `add_review_attachment` |
+| Swap in a fixed build | `attach_build_to_version` |
+| Mark a rejected item as fixed, or drop it | `resolve_review_item`, `remove_review_item` |
+| Submit, resubmit or withdraw | `submit_for_review`, `cancel_review` |
+
+`remove_review_item`, `submit_for_review` and `cancel_review` do nothing without `confirm: true`.
 
 🔑 Environment Variables
 | Variable | Required | Description |

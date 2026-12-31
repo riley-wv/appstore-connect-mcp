@@ -6,6 +6,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- App Review tools, for fixing a rejection and resubmitting: `get_review_status`,
+  `get_review_details`, `update_review_details`, `add_review_attachment`,
+  `attach_build_to_version`, `resolve_review_item`, `remove_review_item`, `submit_for_review` and
+  `cancel_review`. Removing, submitting and cancelling need `confirm: true`.
+  `add_review_attachment` reads a file from the server's computer, so the HTTP server leaves it out.
+  Apple's API doesn't include App Review's messages; copy those from App Store Connect.
+
+### Changed
+
+- Errors from Apple list every reason, including those for related resources, instead of raw JSON.
+
+### Fixed
+
+- Requests that Apple answers with no content no longer fail. `add_tester_to_beta_group` reported
+  an error after adding the tester.
+- `get_builds` shows each build's app version and build number. It gave the build number as the
+  version, and "undefined" as the build. It also lists the 50 newest builds, newest first, with
+  their platform and whether they have expired.
+
 ## [1.1.1]
 
 ### Security
