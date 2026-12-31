@@ -58,12 +58,15 @@ registry matches this namespace case-sensitively against the GitHub owner return
 
 ### 5. Repository rules
 
-Three rulesets protect what the release depends on (repository → Settings → Rules):
+Four rulesets protect what the release depends on (repository → Settings → Rules):
 
-- **Protect main**: changes land by pull request only, with one approval from someone other than
-  the last pusher, stale approvals dismissed and every review thread resolved; no direct push,
-  force-push or deletion. Admins can merge a pull request without the approval, but still only
-  through a pull request. Anyone who can update `main` can publish a `dev` build, so this matters.
+- **Protect main: pull requests only**: changes land by pull request only; no direct push,
+  force-push or deletion. Nobody can bypass it, admins included.
+- **Protect main: reviews**: a pull request needs one approval from someone other than the last
+  pusher, stale approvals are dismissed, every review thread must be resolved, and only an admin
+  can merge. Admins are exempt, so they can merge without a review, and GitHub doesn't record
+  those merges as bypasses. Anyone who can update `main` can publish a `dev` build, so this
+  matters.
 - **Release branches**: only admins can create, delete or force-push `release/*`. Pushing a
   release branch publishes, so creating one is a release.
 - **Tags: immutable**: no tag can be moved or deleted, by anyone. npm versions are immutable,
