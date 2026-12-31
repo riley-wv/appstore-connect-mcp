@@ -10,6 +10,8 @@ import { parseRedirectOrigins } from './auth/redirects.js';
 import { AppStoreConnectClient, type AppStoreConfig } from './appstore-client.js';
 import dotenv from 'dotenv';
 import { VERSION } from './version.js';
+import { AppReviewClient } from './review/client.js';
+import { callReviewTool, reviewTools } from './review/tools.js';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -66,9 +68,10 @@ function getAppStoreConfig(): AppStoreConfig {
 }
 
 /**
- * Create and configure MCP Server with Apple Store Connect tools
+ * Create and configure MCP Server with Apple Store Connect tools. Set `localFiles` only when
+ * the caller is this computer's user: it offers tools that read files from this computer.
  */
-function createMcpServer(): Server {
+function createMcpServer({ localFiles = false }: { localFiles?: boolean } = {}): Server {
   const server = new Server(
     {
       name: 'appstore-connect-server',
@@ -84,6 +87,7 @@ function createMcpServer(): Server {
   // Initialize Apple Store Connect client
   const appStoreConfig = getAppStoreConfig();
   const appStoreClient = new AppStoreConnectClient(appStoreConfig);
+  const appReviewClient = new AppReviewClient(appStoreClient);
 
   // List available tools
   server.setRequestHandler(ListToolsRequestSchema, async () => {
@@ -140,7 +144,7 @@ function createMcpServer(): Server {
         },
         {
           name: 'get_builds',
-          description: 'Get TestFlight build information for an app',
+          description: 'Get the 50 newest TestFlight builds for an app, newest first',
           inputSchema: {
             type: 'object',
             properties: {
@@ -362,6 +366,7 @@ function createMcpServer(): Server {
             required: ['appId'],
           },
         },
+        ...reviewTools({ localFiles }),
       ],
     };
   });
@@ -472,8 +477,9 @@ function createMcpServer(): Server {
 ${builds
   .map(
     (build, index) =>
-      `${index + 1}. Version ${build.version} (Build ${build.buildNumber})
-   • Processing State: ${build.processingState}
+      `${index + 1}. Version ${build.version ?? 'unknown'} (Build ${build.buildNumber})
+   • Platform: ${build.platform ?? 'unknown'}
+   • Processing State: ${build.processingState}${build.expired ? ' (expired)' : ''}
    • Uploaded: ${new Date(build.uploadedDate).toLocaleDateString()}
    • Build ID: ${build.id}`
   )
@@ -829,8 +835,11 @@ ${details.secondarySubcategoryTwo ? `• Secondary Subcategory 2: ${details.seco
           };
         }
 
-        default:
-          throw new Error(`Unknown tool: ${name}`);
+        default: {
+          const text = await callReviewTool(appReviewClient, name, args, { localFiles });
+          if (text === undefined) throw new Error(`Unknown tool: ${name}`);
+          return { content: [{ type: 'text', text }] };
+        }
       }
     } catch (error) {
       console.error(`Error executing tool ${name}:`, error);

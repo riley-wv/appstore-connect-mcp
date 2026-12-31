@@ -42,6 +42,39 @@ export interface AppStoreVersion {
   createdDate: string;
 }
 
+/** An error answer from Apple, with the HTTP status for callers that handle some of them. */
+export class AppStoreApiError extends Error {
+  constructor(readonly status: number, detail: string) {
+    super(`App Store API error: ${status} - ${detail}`);
+    this.name = 'AppStoreApiError';
+  }
+}
+
+/**
+ * Every reason in an error answer. When Apple refuses a review submission, the reasons that
+ * matter (such as a missing screenshot) are in `meta.associatedErrors`, keyed by resource.
+ */
+function describeApiErrors(text: string): string {
+  let errors: any;
+  try {
+    errors = JSON.parse(text).errors;
+  } catch {
+    return text;
+  }
+  if (!Array.isArray(errors) || errors.length === 0) return text;
+
+  const describe = (error: any) =>
+    `${error.detail || error.title || 'Unknown error'}${error.code ? ` [${error.code}]` : ''}`;
+  return errors
+    .flatMap((error: any) => [
+      describe(error),
+      ...Object.entries(error.meta?.associatedErrors ?? {}).flatMap(([resource, associated]) =>
+        (Array.isArray(associated) ? associated : []).map((item) => `${resource}: ${describe(item)}`)
+      ),
+    ])
+    .join('; ');
+}
+
 export class AppStoreConnectClient {
   private config: AppStoreConfig;
   private baseUrl = 'https://api.appstoreconnect.apple.com';
@@ -99,9 +132,10 @@ export class AppStoreConnectClient {
   }
 
   /**
-   * Make authenticated request to App Store Connect API
+   * Make authenticated request to App Store Connect API. Resolves to null when Apple answers
+   * with no body, as it does (204) for deletes and relationship changes.
    */
-  private async makeRequest(endpoint: string, options?: {
+  async makeRequest(endpoint: string, options?: {
     method?: string;
     body?: any;
   }): Promise<any> {
@@ -119,21 +153,14 @@ export class AppStoreConnectClient {
       body: options?.body ? JSON.stringify(options.body) : undefined,
     });
 
+    const text = await response.text();
+
     if (!response.ok) {
-      const errorText = await response.text();
-      console.error(`API Error Response (${response.status}):`, errorText);
-      
-      // Try to parse error as JSON for better error messages
-      try {
-        const errorJson = JSON.parse(errorText);
-        const errorMessage = errorJson.errors?.[0]?.detail || errorJson.errors?.[0]?.title || errorText;
-        throw new Error(`App Store API error: ${response.status} - ${errorMessage}`);
-      } catch (parseError) {
-        throw new Error(`App Store API error: ${response.status} ${response.statusText} - ${errorText}`);
-      }
+      console.error(`API Error Response (${response.status}):`, text);
+      throw new AppStoreApiError(response.status, describeApiErrors(text) || response.statusText);
     }
 
-    return response.json();
+    return text ? JSON.parse(text) : null;
   }
 
   /**
@@ -229,20 +256,36 @@ export class AppStoreConnectClient {
   }
 
   /**
-   * Get build information (TestFlight builds)
+   * Get the app's 50 newest builds, newest first
    */
   async getBuilds(appId: string): Promise<any[]> {
     try {
-      const endpoint = `/v1/apps/${appId}/builds`;
-      const data = await this.makeRequest(endpoint);
+      // Not /v1/apps/{id}/builds, which can neither sort nor include the app version.
+      const query = new URLSearchParams({
+        'filter[app]': appId,
+        include: 'preReleaseVersion',
+        sort: '-uploadedDate',
+        limit: '50',
+      });
+      const data = await this.makeRequest(`/v1/builds?${query}`);
       
-      return data.data?.map((build: any) => ({
-        id: build.id,
-        version: build.attributes.version,
-        buildNumber: build.attributes.build,
-        processingState: build.attributes.processingState,
-        uploadedDate: build.attributes.uploadedDate,
-      })) || [];
+      return data.data?.map((build: any) => {
+        const appVersion = data.included?.find(
+          (resource: any) =>
+            resource.type === 'preReleaseVersions' &&
+            resource.id === build.relationships?.preReleaseVersion?.data?.id
+        );
+        return {
+          id: build.id,
+          version: appVersion?.attributes.version,
+          platform: appVersion?.attributes.platform,
+          // Apple calls the build number the build's version.
+          buildNumber: build.attributes.version,
+          processingState: build.attributes.processingState,
+          expired: build.attributes.expired,
+          uploadedDate: build.attributes.uploadedDate,
+        };
+      }) || [];
     } catch (error: any) {
       console.error('Error getting builds:', error);
       throw new Error(`Failed to fetch builds from Apple Store Connect: ${error.message}`);
