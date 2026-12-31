@@ -66,7 +66,7 @@ async function run(): Promise<void> {
   }
 
   const { StdioServerTransport } = await import('@modelcontextprotocol/sdk/server/stdio.js');
-  const server = createMcpServer();
+  const server = createMcpServer({ localFiles: true });
   await server.connect(new StdioServerTransport());
   console.error('App Store Connect MCP server running on stdio');
 

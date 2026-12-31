@@ -6,13 +6,38 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.1.2]
+
+### Added
+
+- App Review tools, for fixing a rejection and resubmitting: `get_review_status`,
+  `get_review_details`, `update_review_details`, `add_review_attachment`,
+  `attach_build_to_version`, `resolve_review_item`, `remove_review_item`, `submit_for_review` and
+  `cancel_review`. Removing, submitting and cancelling need `confirm: true`.
+  `add_review_attachment` reads a file from the server's computer, so the HTTP server leaves it out.
+  Apple's API doesn't include App Review's messages; copy those from App Store Connect.
+
+### Changed
+
+- Errors from Apple list every reason, including those for related resources, instead of raw JSON.
+
+### Fixed
+
+- Requests that Apple answers with no content no longer fail. `add_tester_to_beta_group` reported
+  an error after adding the tester.
+- `get_builds` shows each build's app version and build number. It gave the build number as the
+  version, and "undefined" as the build. It also lists the 50 newest builds, newest first, with
+  their platform and whether they have expired.
+
+## [1.1.1]
+
 ### Security
 
 - The HTTP server (`--http`) no longer accepts calls from the network or from other websites
   when OAuth is off. Before, it listened on every interface with no caller check, so anyone who
   could reach it could use your App Store Connect key. The default stdio mode was not affected.
   Without OAuth it now listens on `127.0.0.1`, and refuses requests whose `Host` or `Origin` is
-  not this computer.
+  not this computer. Reported by Bot2Bot Labs (@Bot2BotLabs) - https://bot2botlabs.com
 - The Auth0 Management API credentials that `POST /register` uses in OAuth mode are no longer in
   the source. They come from `AUTH0_MANAGEMENT_CLIENT_ID` and `AUTH0_MANAGEMENT_CLIENT_SECRET`,
   and `/register` answers 503 without them. Versions up to 1.1.0 contain the old credentials.
@@ -78,6 +103,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Published as `@rileywebb.dev/appstore-connect-mcp` (was `@ryaker/appstore-connect-mcp`).
 
-[Unreleased]: https://github.com/riley-wv/appstore-connect-mcp/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/riley-wv/appstore-connect-mcp/compare/v1.1.2...HEAD
+[1.1.2]: https://github.com/riley-wv/appstore-connect-mcp/compare/v1.1.1...v1.1.2
+[1.1.1]: https://github.com/riley-wv/appstore-connect-mcp/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/riley-wv/appstore-connect-mcp/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/riley-wv/appstore-connect-mcp/releases/tag/v1.0.1

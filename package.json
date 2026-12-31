@@ -33,7 +33,7 @@
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",
-    "test": "node scripts/smoke-test.mjs && node scripts/http-test.mjs && node scripts/oauth-test.mjs",
+    "test": "node scripts/smoke-test.mjs && node scripts/http-test.mjs && node scripts/oauth-test.mjs && node scripts/review-test.mjs",
     "dev": "tsx src/index.ts",
     "start": "node dist/cli.js",
     "start:http": "node dist/cli.js --http",

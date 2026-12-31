@@ -58,12 +58,15 @@ registry matches this namespace case-sensitively against the GitHub owner return
 
 ### 5. Repository rules
 
-Three rulesets protect what the release depends on (repository → Settings → Rules):
+Four rulesets protect what the release depends on (repository → Settings → Rules):
 
-- **Protect main**: changes land by pull request only, with one approval from someone other than
-  the last pusher, stale approvals dismissed and every review thread resolved; no direct push,
-  force-push or deletion. Admins can merge a pull request without the approval, but still only
-  through a pull request. Anyone who can update `main` can publish a `dev` build, so this matters.
+- **Protect main: pull requests only**: changes land by pull request only; no direct push,
+  force-push or deletion. Nobody can bypass it, admins included.
+- **Protect main: reviews**: a pull request needs one approval from someone other than the last
+  pusher, stale approvals are dismissed, every review thread must be resolved, and only an admin
+  can merge. Admins are exempt, so they can merge without a review, and GitHub doesn't record
+  those merges as bypasses. Anyone who can update `main` can publish a `dev` build, so this
+  matters.
 - **Release branches**: only admins can create, delete or force-push `release/*`. Pushing a
   release branch publishes, so creating one is a release.
 - **Tags: immutable**: no tag can be moved or deleted, by anyone. npm versions are immutable,
@@ -99,14 +102,10 @@ is the release**. The pull request lists every pull request `main` gained since 
 release, so there is a diff to read before anything publishes.
 
 The `release-pr` agent skill ([`.agents/skills/release-pr`](.agents/skills/release-pr/SKILL.md),
-also linked at `.claude/skills`) does all of it: ask an agent to "cut a release" or run
-`/release-pr` (optionally `/release-pr minor` or `/release-pr 1.2.0`). By hand:
+also linked at `.claude/skills`) does all of it, the changelog heading included: ask an agent
+to "cut a release" or run `/release-pr` (optionally `/release-pr minor` or `/release-pr 1.2.0`). By hand:
 
 ```sh
-# 0. optional, in an ordinary pull request to main: move the Unreleased section of
-#    CHANGELOG.md under a new heading, and set the version ahead of time
-#    (node .github/scripts/set-release-version.mjs v1.2.0). The workflow sets it either way.
-
 git fetch origin main --tags
 
 # 1. plan: prints VERSION and BASE (the commit on main the last release was cut from)
@@ -115,14 +114,21 @@ git fetch origin main --tags
 # 2. open release/vVERSION at BASE with an empty [skip ci] commit, so creating it publishes nothing
 .agents/skills/release-pr/scripts/open-release-branch.sh <VERSION> <BASE>
 
-# 3. open the release pull request
+# 3. on a branch from main, move the changelog's Unreleased entries under the version, then
+#    open a pull request to main and merge it before the release pull request
+.agents/skills/release-pr/scripts/changelog-release.mjs <VERSION>
+
+# 4. open the release pull request
 gh pr create --base release/v<VERSION> --head main --title "release v<VERSION>: …" \
   --body "$(BASE=<BASE> .agents/skills/release-pr/scripts/prs-between.sh)"
 ```
 
-Merge it with a **merge commit**, never a squash: the next release counts from the commit
-`main` and this release's tag share, and a squash leaves them sharing nothing newer than this
-release's base, so the next release pull request would list this one's changes again.
+The version can also be set on `main` ahead of time, in an ordinary pull request
+(`node .github/scripts/set-release-version.mjs v1.2.0`). The workflow sets it either way.
+
+Merge the release pull request with a **merge commit**, never a squash: the next release counts
+from the commit `main` and this release's tag share, and a squash leaves them sharing nothing
+newer than this release's base, so the next release pull request would list this one's changes again.
 
 Only admins can create a `release/*` branch (see [Repository rules](#5-repository-rules)).
 
