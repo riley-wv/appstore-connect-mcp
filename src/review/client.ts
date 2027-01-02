@@ -9,11 +9,13 @@ import { readFile, stat } from 'node:fs/promises'
 import { basename, isAbsolute } from 'node:path'
 import { AppStoreApiError, type AppStoreConnectClient } from '../appstore-client.js'
 
-/** What a submission can hold, by the name of the item's relationship. */
+/**
+ * What a submission can hold, by the name of the item's relationship. `appStoreVersionExperiment`
+ * is left out: Apple refuses a request that includes both it and its replacement, V2.
+ */
 const ITEM_KINDS = [
   'appStoreVersion',
   'appCustomProductPageVersion',
-  'appStoreVersionExperiment',
   'appStoreVersionExperimentV2',
   'appEvent',
   'appAssetLibraryImage',
