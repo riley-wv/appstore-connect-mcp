@@ -31,9 +31,10 @@
     "auth0"
   ],
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node -e \"fs.copyFileSync('src/api/catalogue.json', 'dist/api/catalogue.json')\"",
+    "update-api": "node scripts/update-api-catalogue.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "node scripts/smoke-test.mjs && node scripts/http-test.mjs && node scripts/oauth-test.mjs && node scripts/review-test.mjs",
+    "test": "node scripts/smoke-test.mjs && node scripts/http-test.mjs && node scripts/oauth-test.mjs && node scripts/review-test.mjs && node scripts/endpoint-test.mjs",
     "dev": "tsx src/index.ts",
     "start": "node dist/cli.js",
     "start:http": "node dist/cli.js --http",

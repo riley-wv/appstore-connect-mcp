@@ -86,7 +86,9 @@ JSON
 
 💬 Customer Reviews: Read, summarize, and draft responses to user reviews.
 
-📊 Analytics & Sales: Retrieve unit downloads, revenue metrics, and regional performance.
+📊 Analytics & Sales: Get units and proceeds from sales reports, and download Apple's analytics reports.
+
+🧰 Everything else: Call any of the 1,300+ operations Apple documents, such as screenshots, subscriptions, app events, certificates, devices, users, Xcode Cloud and Game Center.
 
 🔐 Dual Auth Support: Supports direct local API Key authentication or remote OAuth 2.0 (via Auth0).
 
@@ -115,12 +117,31 @@ Apple's API says *what* was rejected but not *why*: it has no access to App Revi
 
 `remove_review_item`, `submit_for_review` and `cancel_review` do nothing without `confirm: true`.
 
+🧰 Calling any endpoint
+For anything without a tool of its own, these reach every operation in Apple's [OpenAPI specification](https://developer.apple.com/documentation/appstoreconnectapi). A request that doesn't match the specification is refused, with the reason, before it is sent.
+
+| Step | Tool |
+| :--- | :--- |
+| Search the API | `find_endpoints` |
+| See an endpoint's query parameters and body | `describe_endpoint` |
+| Call a `GET` endpoint, including gzipped reports | `read_endpoint` |
+| Call a `POST`, `PATCH` or `DELETE` endpoint | `write_endpoint` |
+| Upload a screenshot, preview, build or other file (not over HTTP) | `upload_asset` |
+
+`write_endpoint` does nothing without `confirm: true`. What it can change depends on your API key's role, so give the key no more access than you need.
+
+📊 Sales and analytics
+`get_sales_data` needs your vendor number, which is at the top of **Payments and Financial Reports** in App Store Connect. Set `APPLE_VENDOR_NUMBER`, or pass `vendorNumber`.
+
+`get_analytics` lists the reports Apple generates for an app, and downloads one by its `reportId`. Apple generates none until someone asks: create a report request once with `write_endpoint` and `POST /v1/analyticsReportRequests`, and the first reports arrive in 1 to 2 days.
+
 🔑 Environment Variables
 | Variable | Required | Description |
 | :--- | :--- | :--- |
 | `APPLE_KEY_ID` | **Yes** | Your App Store Connect API Key ID |
 | `APPLE_ISSUER_ID` | **Yes** | Your App Store Connect Issuer ID |
 | `APPLE_PRIVATE_KEY` | **Yes** | Raw PEM content or Base64-encoded string of your `.p8` key |
+| `APPLE_VENDOR_NUMBER` | For sales reports | Your vendor number, unless you pass it to `get_sales_data` |
 | `APPLE_BUNDLE_ID` | Optional | Restrict tool scope to a specific app bundle ID |
 | `APPLE_APP_STORE_ID` | Optional | Restrict tool scope to a specific App Store ID |
 | `OAUTH_ENABLED` | Optional | Set `true` if deploying as a remote server via OAuth 2.0 |
@@ -170,6 +191,8 @@ npm run build
 # 3. Test locally
 npm start
 ```
+After Apple updates its API, run `npm run update-api` to get the new specification, then `npm run build && npm test`.
+
 🤝 Contributing & Support
 Feel free to open an Issue for bug reports, missing App Store Connect endpoints, or feature requests!
 

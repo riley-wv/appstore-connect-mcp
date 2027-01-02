@@ -3,85 +3,11 @@
 // requests they send. No Apple credentials or network access are needed.
 //
 //   npm run build && npm test
-import { createHash, generateKeyPairSync } from "node:crypto";
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-
-const failures = [];
-let checks = 0;
-const check = (ok, message) => {
-  checks++;
-  if (!ok) failures.push(message);
-};
-const same = (actual, expected, message) =>
-  check(
-    JSON.stringify(actual) === JSON.stringify(expected),
-    `${message}: got ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`
-  );
-
-const { privateKey } = generateKeyPairSync("ec", {
-  namedCurve: "P-256",
-  privateKeyEncoding: { type: "pkcs8", format: "pem" },
-  publicKeyEncoding: { type: "spki", format: "pem" },
-});
-Object.assign(process.env, { APPLE_KEY_ID: "TEST", APPLE_ISSUER_ID: "TEST", APPLE_PRIVATE_KEY: privateKey });
-
-const print = console.log;
-console.log = console.error = () => {};
-
-// Apple's side: `routes` maps "METHOD /path" to an answer, and every request is recorded.
-const API = "https://api.appstoreconnect.apple.com";
-const experimentClash = {
-  status: 400,
-  json: {
-    errors: [
-      {
-        status: "400",
-        code: "PARAMETER_ERROR.INVALID",
-        detail: "You cannot include appStoreVersionExperiment and appStoreVersionExperimentV2 at the same time",
-      },
-    ],
-  },
-};
-let routes = {};
-let requests = [];
-globalThis.fetch = async (input, init = {}) => {
-  const url = new URL(input);
-  const method = init.method ?? "GET";
-  const key = `${method} ${url.origin === API ? "" : url.origin}${url.pathname}`;
-  const body = typeof init.body === "string" ? JSON.parse(init.body) : init.body;
-  requests.push({ key, query: url.searchParams, headers: init.headers ?? {}, body });
-  const include = url.searchParams.get("include")?.split(",") ?? [];
-  // Apple refuses these two together, whatever the submission holds.
-  const clash = ["appStoreVersionExperiment", "appStoreVersionExperimentV2"].every((name) => include.includes(name));
-  const { status = 200, json } = clash ? experimentClash : routes[key] ?? {
-    status: 404,
-    json: { errors: [{ status: "404", code: "NOT_FOUND", title: "Not found", detail: `No ${key}` }] },
-  };
-  return new Response(json === undefined ? null : JSON.stringify(json), { status });
-};
-
-const { createMcpServer } = await import(pathToFileURL(resolve("dist/index.js")));
-async function connect(options) {
-  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-  const client = new Client({ name: "review-test", version: "1" });
-  await Promise.all([createMcpServer(options).connect(serverSide), client.connect(clientSide)]);
-  return client;
-}
-const client = await connect({ localFiles: true });
-
-async function call(name, args, answers = {}, from = client) {
-  routes = answers;
-  requests = [];
-  const result = await from.callTool({ name, arguments: args });
-  return { text: result.content[0].text, failed: result.isError === true };
-}
-const sent = () => requests.map((r) => r.key);
-const writes = () => requests.filter((r) => !r.key.startsWith("GET"));
+import { join } from "node:path";
+import { call, check, connect, finish, requests, same, sent, writes } from "./stand-in-apple.mjs";
 
 const submission = (id, state) => ({ type: "reviewSubmissions", id, attributes: { state, platform: "IOS" } });
 const versionItem = (id, state, versionId) => ({
@@ -118,7 +44,8 @@ const conflict = {
     "add_tester_to_beta_group",
     { groupId: "g1", email: "tester@example.com" },
     {
-      "POST /v1/betaTesters": { status: 201, json: { data: { id: "t1" } } },
+      "POST /v1/betaTesters": { status: 409, json: { errors: [{ code: "ENTITY_ERROR", detail: "Already exists" }] } },
+      "GET /v1/betaTesters": { json: { data: [{ type: "betaTesters", id: "t1" }] } },
       "POST /v1/betaGroups/g1/relationships/betaTesters": { status: 204 },
     }
   );
@@ -375,9 +302,4 @@ for (const [name, open] of [
   same(result.writes, [], `${name}: changes something`);
 }
 
-if (failures.length) {
-  for (const failure of failures) print(`::error::${failure}`);
-  process.exit(1);
-}
-print(`ok: ${checks} checks of the App Review tools`);
-process.exit(0);
+finish("the App Review tools");
