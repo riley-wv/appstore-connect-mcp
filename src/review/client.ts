@@ -4,10 +4,8 @@
  * a state.
  */
 
-import { createHash } from 'node:crypto'
-import { readFile, stat } from 'node:fs/promises'
-import { basename, isAbsolute } from 'node:path'
-import { AppStoreApiError, type AppStoreConnectClient } from '../appstore-client.js'
+import { AppStoreApiError, pathId as id, type AppStoreConnectClient } from '../appstore-client.js'
+import { checkFile, uploadFile } from '../api/upload.js'
 
 /**
  * What a submission can hold, by the name of the item's relationship. `appStoreVersionExperiment`
@@ -93,8 +91,6 @@ export interface ReviewDetails {
   notes?: string
   attachments: ReviewAttachment[]
 }
-
-const id = encodeURIComponent
 
 function toItem(item: any, included: any[]): ReviewItem {
   const kind = ITEM_KINDS.find((name) => item.relationships?.[name]?.data)
@@ -193,58 +189,28 @@ export class AppReviewClient {
     })
   }
 
-  /** Uploads a file from this computer: reserve, send each part, then commit with a checksum. */
+  /** Uploads a file from this computer for App Review to see. */
   async addAttachment(versionId: string, filePath: string): Promise<ReviewAttachment> {
-    if (!isAbsolute(filePath)) throw new Error(`filePath must be an absolute path, got "${filePath}"`)
-    const info = await stat(filePath)
-    if (!info.isFile() || info.size === 0) throw new Error(`${filePath} is not a file with content`)
-
+    await checkFile(filePath)
     const details = await this.getDetails(versionId)
     if (!details) {
       throw new Error('This version has no App Review details yet. Add them with update_review_details first.')
     }
 
-    const file = await readFile(filePath)
-    const reservation = await this.api.makeRequest('/v1/appStoreReviewAttachments', {
-      method: 'POST',
+    const attachment = await uploadFile(this.api, filePath, {
+      path: '/v1/appStoreReviewAttachments',
       body: {
         data: {
           type: 'appStoreReviewAttachments',
-          attributes: { fileName: basename(filePath), fileSize: file.length },
           relationships: {
             appStoreReviewDetail: { data: { type: 'appStoreReviewDetails', id: details.id } },
           },
         },
       },
+      commitAttributes: ['uploaded', 'sourceFileChecksum'],
+      deletable: true,
     })
-
-    const attachmentPath = `/v1/appStoreReviewAttachments/${id(reservation.data.id)}`
-    try {
-      for (const part of reservation.data.attributes.uploadOperations ?? []) {
-        // The URL is already signed, so it gets Apple's headers and not our token.
-        const response = await fetch(part.url, {
-          method: part.method,
-          headers: Object.fromEntries((part.requestHeaders ?? []).map((h: any) => [h.name, h.value])),
-          body: new Uint8Array(file.subarray(part.offset, part.offset + part.length)),
-        })
-        if (!response.ok) throw new Error(`Uploading ${basename(filePath)} failed with status ${response.status}`)
-      }
-      const committed = await this.api.makeRequest(attachmentPath, {
-        method: 'PATCH',
-        body: {
-          data: {
-            type: 'appStoreReviewAttachments',
-            id: reservation.data.id,
-            attributes: { uploaded: true, sourceFileChecksum: createHash('md5').update(file).digest('hex') },
-          },
-        },
-      })
-      return toAttachment(committed.data)
-    } catch (error) {
-      // Don't leave a half-uploaded attachment on the version.
-      await this.api.makeRequest(attachmentPath, { method: 'DELETE' }).catch(() => undefined)
-      throw error
-    }
+    return toAttachment(attachment)
   }
 
   async attachBuild(versionId: string, buildId: string): Promise<void> {

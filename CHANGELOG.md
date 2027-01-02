@@ -6,8 +6,35 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Tools that reach every operation in Apple's App Store Connect API specification (4.6.1):
+  `find_endpoints`, `describe_endpoint`, `read_endpoint` and `write_endpoint`. Requests are checked
+  against the specification before they are sent. `write_endpoint` needs `confirm: true`.
+- `upload_asset` uploads screenshots, previews, builds and other files. It reads a file from the
+  server's computer, so the HTTP server leaves it out.
+- `APPLE_VENDOR_NUMBER`, which sales reports need.
+
+### Changed
+
+- `get_analytics` lists the analytics reports Apple generates for an app, and downloads one by its
+  `reportId`. It showed installs, sessions and retention, which Apple's API doesn't return.
+- `get_sales_data` gives units and proceeds per currency, in total and by product, and takes a
+  `frequency` and `vendorNumber`. Without a date it uses the newest daily report.
+
 ### Fixed
 
+- `get_sales_data` always failed: it sent the issuer ID as the vendor number, left out the report
+  subtype, and read the gzipped report as JSON.
+- `list_apps` and `get_app_info` showed the SKU as the App Store ID and the locale as the platform.
+- `get_app_pricing` shows prices and proceeds by territory, which were always missing.
+- `get_app_availability` lists the territories. It always said "All territories".
+- `get_app_info_details` shows the categories and kids age band, and covers the next version too.
+- `get_in_app_purchases` no longer says that every purchase isn't available in all territories.
+- Version tools use `appVersionState`, as Apple deprecated `appStoreState`.
+- `add_tester_to_beta_group` works with an email address that contains `+`, and creates a new
+  tester in the group.
+- Lists of apps, versions, beta groups and in-app purchases include every page.
 - `get_review_status` and `submit_for_review` no longer fail with "You cannot include
   appStoreVersionExperiment and appStoreVersionExperimentV2 at the same time" when the app has an
   open submission.

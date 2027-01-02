@@ -32,7 +32,7 @@ Usage:
 Required environment:
   APPLE_KEY_ID, APPLE_ISSUER_ID, APPLE_PRIVATE_KEY (PEM text or base64)
 Optional:
-  APPLE_BUNDLE_ID, APPLE_APP_STORE_ID
+  APPLE_BUNDLE_ID, APPLE_APP_STORE_ID, APPLE_VENDOR_NUMBER (for sales reports)
 HTTP server only (it also requires APPLE_BUNDLE_ID):
   PORT             default 3001
   HOST             default 127.0.0.1, or 0.0.0.0 with OAUTH_ENABLED=true; any address other

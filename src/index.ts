@@ -12,6 +12,8 @@ import dotenv from 'dotenv';
 import { VERSION } from './version.js';
 import { AppReviewClient } from './review/client.js';
 import { callReviewTool, reviewTools } from './review/tools.js';
+import { callEndpointTool, endpointTools } from './api/tools.js';
+import { excerpt } from './api/output.js';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -56,6 +58,7 @@ function getAppStoreConfig(): AppStoreConfig {
     privateKey: privateKey.trim(),
     bundleId: (process.env.APPLE_BUNDLE_ID || '').trim(),
     appStoreId: process.env.APPLE_APP_STORE_ID?.trim(),
+    vendorNumber: process.env.APPLE_VENDOR_NUMBER?.trim(),
   };
 
   console.log('📱 Apple Store Connect Config:');
@@ -117,29 +120,55 @@ function createMcpServer({ localFiles = false }: { localFiles?: boolean } = {}):
         },
         {
           name: 'get_sales_data',
-          description: 'Get sales and revenue data for a specific date',
+          description: 'Get units and proceeds from a Sales Summary report, in total and by product',
           inputSchema: {
             type: 'object',
             properties: {
               date: {
                 type: 'string',
-                description: 'Date in YYYY-MM-DD format (optional, defaults to today)',
+                description: 'Date in YYYY-MM-DD format. Optional for a daily report, which defaults to the newest one',
+              },
+              frequency: {
+                type: 'string',
+                description: 'The period that the report covers (default: DAILY)',
+                enum: ['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'],
+              },
+              vendorNumber: {
+                type: 'string',
+                description: 'Your vendor number (default: the APPLE_VENDOR_NUMBER environment variable)',
               },
             },
           },
         },
         {
           name: 'get_analytics',
-          description: 'Get app analytics data including installs, sessions, and retention',
+          description:
+            'List the analytics reports Apple generates for an app (downloads, engagement, sessions, crashes, performance and more), or download one as tab-separated text by passing its reportId',
           inputSchema: {
             type: 'object',
             properties: {
               appId: {
                 type: 'string',
-                description: 'The App Store Connect app ID',
+                description: 'The App Store Connect app ID, to list its reports',
+              },
+              reportId: {
+                type: 'string',
+                description: 'The ID of a report to download, from the list',
+              },
+              granularity: {
+                type: 'string',
+                description: 'Download daily, weekly or monthly data',
+                enum: ['DAILY', 'WEEKLY', 'MONTHLY'],
+              },
+              processingDate: {
+                type: 'string',
+                description: 'Download the data Apple added on this date, in YYYY-MM-DD format (default: the newest)',
+              },
+              offset: {
+                type: 'integer',
+                description: 'Where to continue a long report, as given at the end of the last part',
               },
             },
-            required: ['appId'],
           },
         },
         {
@@ -304,7 +333,7 @@ function createMcpServer({ localFiles = false }: { localFiles?: boolean } = {}):
               },
               limit: {
                 type: 'number',
-                description: 'Maximum number of reviews to return (default: 50)',
+                description: 'Maximum number of reviews to return (default: 50, at most 200)',
               },
             },
             required: ['appId'],
@@ -367,13 +396,14 @@ function createMcpServer({ localFiles = false }: { localFiles?: boolean } = {}):
           },
         },
         ...reviewTools({ localFiles }),
+        ...endpointTools({ localFiles }),
       ],
     };
   });
 
   // Handle tool calls
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
-    const { name, arguments: args } = request.params;
+    const { name, arguments: args = {} } = request.params;
 
     try {
       switch (name) {
@@ -386,7 +416,7 @@ function createMcpServer({ localFiles = false }: { localFiles?: boolean } = {}):
                 text: `Found ${apps.length} apps:\n\n${apps
                   .map(
                     (app) =>
-                      `• ${app.name} (${app.bundleId})\n  Status: ${app.status}\n  App Store ID: ${app.appStoreId || 'N/A'}\n  Platform: ${app.platform || 'N/A'}`
+                      `• ${app.name} (${app.bundleId})\n  App ID: ${app.id}\n  SKU: ${app.sku}\n  Primary Locale: ${app.primaryLocale}`
                   )
                   .join('\n\n')}`,
               },
@@ -416,49 +446,78 @@ function createMcpServer({ localFiles = false }: { localFiles?: boolean } = {}):
                 text: `App Information:
 • Name: ${appInfo.name}
 • Bundle ID: ${appInfo.bundleId}
-• App Store ID: ${appInfo.appStoreId || 'N/A'}
-• Status: ${appInfo.status}
-• Version: ${appInfo.version || 'N/A'}
-• Platform: ${appInfo.platform || 'N/A'}`,
+• App ID: ${appInfo.id}
+• SKU: ${appInfo.sku}
+• Primary Locale: ${appInfo.primaryLocale}
+• Content Rights: ${appInfo.contentRightsDeclaration || 'Not declared'}`,
               },
             ],
           };
         }
 
         case 'get_sales_data': {
-          const { date } = args as { date?: string };
-          const salesData = await appStoreClient.getSalesData(date);
+          const sales = await appStoreClient.getSalesData(
+            args as { date?: string; frequency?: string; vendorNumber?: string }
+          );
+          const money = (proceeds: Record<string, number>) =>
+            Object.entries(proceeds)
+              .map(([currency, amount]) => `${currency} ${amount.toFixed(2)}`)
+              .join(', ') || 'none';
 
           return {
             content: [
               {
                 type: 'text',
-                text: `Sales Data for ${salesData.date}:
-• Revenue: ${salesData.currency} ${salesData.revenue.toFixed(2)}
-• Units Sold: ${salesData.units}
-• Transaction Count: ${salesData.transactionCount}
-• Currency: ${salesData.currency}`,
+                text: excerpt(`Sales from ${sales.from ?? 'unknown'} to ${sales.to ?? 'unknown'}:
+• Units: ${sales.units} (sales, downloads, redownloads and updates)
+• Proceeds: ${money(sales.proceeds)}
+
+${sales.products
+  .map(
+    (product, index) =>
+      `${index + 1}. ${product.title} (SKU ${product.sku}, product type ${product.type})
+   • Units: ${product.units}
+   • Proceeds: ${money(product.proceeds)}`
+  )
+  .join('\n\n')}`),
               },
             ],
           };
         }
 
         case 'get_analytics': {
-          const { appId } = args as { appId: string };
-          const analytics = await appStoreClient.getAnalytics(appId);
+          const { appId, reportId, granularity, processingDate, offset } = args as {
+            appId?: string;
+            reportId?: string;
+            granularity?: string;
+            processingDate?: string;
+            offset?: number;
+          };
 
+          if (reportId) {
+            const report = await appStoreClient.getAnalyticsReport({ reportId, granularity, processingDate });
+            const text = report
+              ? `${report.granularity} report processed on ${report.processingDate}:\n\n${report.text}`
+              : 'Apple has no data for this report yet, or none for that granularity and date.';
+            return { content: [{ type: 'text', text: excerpt(text, offset) }] };
+          }
+          if (!appId) throw new Error('Pass appId to list reports, or reportId to download one');
+
+          const requests = await appStoreClient.listAnalyticsReports(appId);
           return {
             content: [
               {
                 type: 'text',
-                text: `Analytics for App ${appId}:
-• Total Installs: ${analytics.installs?.toLocaleString() || 'N/A'}
-• Total Sessions: ${analytics.sessions?.toLocaleString() || 'N/A'}
-• Active Users: ${analytics.activeUsers?.toLocaleString() || 'N/A'}
-• Retention Rates:
-  - Day 1: ${((analytics.retention?.day1 || 0) * 100).toFixed(1)}%
-  - Day 7: ${((analytics.retention?.day7 || 0) * 100).toFixed(1)}%
-  - Day 30: ${((analytics.retention?.day30 || 0) * 100).toFixed(1)}%`,
+                text: requests.length === 0
+                  ? `Nobody has asked Apple to generate analytics reports for app ${appId}. To start, call write_endpoint with endpoint "POST /v1/analyticsReportRequests" and accessType ONGOING, which needs an API key with the Admin role. The first reports take 1 to 2 days.`
+                  : requests
+                      .map(
+                        (request) => `Report request ${request.id} (${request.accessType}${request.stoppedDueToInactivity ? ', stopped by Apple as nobody used it' : ''}):
+${request.reports.length === 0 ? 'No reports yet. The first take 1 to 2 days.' : request.reports
+  .map((report: any) => `• ${report.category}: ${report.name} (report ID ${report.id})`)
+  .join('\n')}`
+                      )
+                      .join('\n\n'),
               },
             ],
           };
@@ -525,7 +584,7 @@ ${builds
                 text: `✅ App Store Version Created Successfully:
 • Version: ${version.versionString}
 • Platform: ${version.platform}
-• State: ${version.appStoreState}
+• State: ${version.state}
 • Release Type: ${version.releaseType || 'MANUAL'}
 • Version ID: ${version.id}
 ${version.earliestReleaseDate ? `• Scheduled Release: ${version.earliestReleaseDate}` : ''}
@@ -562,7 +621,7 @@ ${versions
     (version, index) =>
       `${index + 1}. Version ${version.versionString}
    • Platform: ${version.platform}
-   • State: ${version.appStoreState}
+   • State: ${version.state}
    • Release Type: ${version.releaseType || 'MANUAL'}
    • Version ID: ${version.id}
    ${version.earliestReleaseDate ? `• Scheduled: ${new Date(version.earliestReleaseDate).toLocaleDateString()}` : ''}
@@ -698,7 +757,7 @@ ${firstName || lastName ? `• Name: ${firstName || ''} ${lastName || ''}` : ''}
             limit?: number;
           };
 
-          const reviews = await appStoreClient.getCustomerReviews(appId, limit || 50);
+          const reviews = await appStoreClient.getCustomerReviews(appId, limit ?? 50);
 
           return {
             content: [
@@ -740,12 +799,10 @@ ${reviews.length === 0 ? 'No reviews found.' : reviews
 
 ${pricing.prices.length === 0 ? 'No pricing data available.' : pricing.prices
   .map(
-    (price: any, index: number) =>
-      `${index + 1}. ${price.territory}
-   • Customer Price: ${price.price}
-   • Developer Proceeds: ${price.proceeds}`
+    (price) =>
+      `• ${price.territory}: ${price.currency} ${price.customerPrice} (proceeds ${price.proceeds}${price.manual ? ', set by you' : ''}${price.startDate ? `, from ${price.startDate}` : ''}${price.endDate ? `, until ${price.endDate}` : ''})`
   )
-  .join('\n\n')}` : `No pricing information found for app ${appId}.`,
+  .join('\n')}` : `No pricing information found for app ${appId}.`,
               },
             ],
           };
@@ -768,11 +825,11 @@ ${purchases.length === 0 ? 'No in-app purchases found.' : purchases
   .map(
     (iap, index) =>
       `${index + 1}. ${iap.name}
+   • ID: ${iap.id}
    • Product ID: ${iap.productId}
    • Type: ${iap.inAppPurchaseType}
    • State: ${iap.state}
    • Family Sharable: ${iap.familySharable ? 'Yes' : 'No'}
-   • Available in All Territories: ${iap.availableInAllTerritories ? 'Yes' : 'No'}
    ${iap.reviewNote ? `• Review Note: ${iap.reviewNote}` : ''}`
   )
   .join('\n\n')}`,
@@ -796,10 +853,8 @@ ${purchases.length === 0 ? 'No in-app purchases found.' : purchases
 
 • Available in New Territories: ${availability.availableInNewTerritories ? 'Yes' : 'No'}
 
-Available Territories:
-${availability.territories.length === 0 ? 'All territories' : availability.territories
-  .map((territory: any, index: number) => `${index + 1}. ${territory}`)
-  .join('\n')}` : `No availability information found for app ${appId}.`,
+Available in ${availability.territories.length} territories: ${availability.territories.join(', ') || 'none'}
+Not available in ${availability.unavailableTerritories.length} territories: ${availability.unavailableTerritories.join(', ') || 'none'}` : `No availability information found for app ${appId}.`,
               },
             ],
           };
@@ -816,27 +871,28 @@ ${availability.territories.length === 0 ? 'All territories' : availability.terri
             content: [
               {
                 type: 'text',
-                text: details ? `ℹ️  Detailed App Info for App ${appId}:
+                text: details.length > 0 ? `ℹ️  Detailed App Info for App ${appId}:
 
-• App Store State: ${details.appStoreState}
-• Age Rating: ${details.appStoreAgeRating}
-${details.brazilAgeRating ? `• Brazil Age Rating: ${details.brazilAgeRating}` : ''}
-${details.kidsAgeBand ? `• Kids Age Band: ${details.kidsAgeBand}` : ''}
-
-Categories:
-• Primary Category ID: ${details.primaryCategory || 'Not set'}
-${details.primarySubcategoryOne ? `• Primary Subcategory 1: ${details.primarySubcategoryOne}` : ''}
-${details.primarySubcategoryTwo ? `• Primary Subcategory 2: ${details.primarySubcategoryTwo}` : ''}
-${details.secondaryCategory ? `• Secondary Category: ${details.secondaryCategory}` : ''}
-${details.secondarySubcategoryOne ? `• Secondary Subcategory 1: ${details.secondarySubcategoryOne}` : ''}
-${details.secondarySubcategoryTwo ? `• Secondary Subcategory 2: ${details.secondarySubcategoryTwo}` : ''}` : `No detailed info found for app ${appId}.`,
+${details
+  .map(
+    (info) => `App Info ${info.id}
+• State: ${info.state}
+• Age Rating: ${info.appStoreAgeRating || 'Not set'}
+${info.kidsAgeBand ? `• Kids Age Band: ${info.kidsAgeBand}\n` : ''}• Primary Category: ${info.categories.primaryCategory || 'Not set'}
+• Primary Subcategories: ${[info.categories.primarySubcategoryOne, info.categories.primarySubcategoryTwo].filter(Boolean).join(', ') || 'None'}
+• Secondary Category: ${info.categories.secondaryCategory || 'Not set'}
+• Secondary Subcategories: ${[info.categories.secondarySubcategoryOne, info.categories.secondarySubcategoryTwo].filter(Boolean).join(', ') || 'None'}`
+  )
+  .join('\n\n')}` : `No detailed info found for app ${appId}.`,
               },
             ],
           };
         }
 
         default: {
-          const text = await callReviewTool(appReviewClient, name, args, { localFiles });
+          const text =
+            (await callReviewTool(appReviewClient, name, args, { localFiles })) ??
+            (await callEndpointTool(appStoreClient, name, args, { localFiles }));
           if (text === undefined) throw new Error(`Unknown tool: ${name}`);
           return { content: [{ type: 'text', text }] };
         }

@@ -22,6 +22,7 @@ for (const path of files) if (!allowed.test(path)) problems.push(`unexpected fil
 for (const [name, target] of Object.entries(pkg.bin ?? {})) {
   if (!files.includes(target.replace(/^\.\//, ""))) problems.push(`bin ${name} points at ${target}, which is not in the package`);
 }
+if (!files.includes("dist/api/catalogue.json")) problems.push("the API catalogue is not in the package; run npm run build");
 if (!files.includes("server.json")) problems.push("server.json is not in the package");
 
 if (problems.length) {

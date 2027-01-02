@@ -3,7 +3,9 @@
  * Real implementation using Apple's App Store Connect API
  */
 
+import { gunzipSync } from 'node:zlib';
 import jwt from 'jsonwebtoken';
+import { joinSegments, summariseSales, type SalesSummary } from './reports.js';
 
 export interface AppStoreConfig {
   keyId: string;
@@ -11,36 +13,81 @@ export interface AppStoreConfig {
   privateKey: string;
   bundleId: string;
   appStoreId?: string;
+  /** Identifies the account in sales and finance reports. */
+  vendorNumber?: string;
 }
 
 export interface AppInfo {
   id: string;
   name: string;
   bundleId: string;
-  appStoreId?: string;
-  status: string;
-  version?: string;
-  platform?: string;
-}
-
-export interface SalesData {
-  date: string;
-  revenue: number;
-  currency: string;
-  transactionCount: number;
-  units: number;
+  sku: string;
+  primaryLocale: string;
+  contentRightsDeclaration?: string;
 }
 
 export interface AppStoreVersion {
   id: string;
   versionString: string;
   platform: string;
-  appStoreState: string;
+  state: string;
   releaseType?: string;
   earliestReleaseDate?: string;
   copyright?: string;
   createdDate: string;
 }
+
+export interface AppPrice {
+  territory: string;
+  currency?: string;
+  customerPrice?: string;
+  proceeds?: string;
+  startDate?: string;
+  endDate?: string;
+  /** Whether it was set for this territory, rather than worked out from the base territory. */
+  manual: boolean;
+}
+
+/** An ID as part of a path. `..` would otherwise lead to another endpoint. */
+export function pathId(id: string): string {
+  if (/^\.{0,2}$/.test(id)) throw new Error(`"${id}" is not an ID`);
+  return encodeURIComponent(id);
+}
+
+function toApp(app: any): AppInfo {
+  const { name, bundleId, sku, primaryLocale, contentRightsDeclaration } = app.attributes;
+  return { id: app.id, name, bundleId, sku, primaryLocale, contentRightsDeclaration };
+}
+
+function toVersion(version: any): AppStoreVersion {
+  const { versionString, platform, appVersionState, releaseType, earliestReleaseDate, copyright, createdDate } =
+    version.attributes;
+  return {
+    id: version.id,
+    versionString,
+    platform,
+    state: appVersionState,
+    releaseType,
+    earliestReleaseDate,
+    copyright,
+    createdDate,
+  };
+}
+
+/** The included resource that a relationship points to. */
+function related(answer: any, resource: any, relationship: string): any {
+  const link = resource.relationships?.[relationship]?.data;
+  return link && answer.included?.find((other: any) => other.type === link.type && other.id === link.id);
+}
+
+const CATEGORIES = [
+  'primaryCategory',
+  'primarySubcategoryOne',
+  'primarySubcategoryTwo',
+  'secondaryCategory',
+  'secondarySubcategoryOne',
+  'secondarySubcategoryTwo',
+] as const;
 
 /** An error answer from Apple, with the HTTP status for callers that handle some of them. */
 export class AppStoreApiError extends Error {
@@ -73,6 +120,13 @@ function describeApiErrors(text: string): string {
       ),
     ])
     .join('; ');
+}
+
+/** The text of an answer, unzipped if it is a gzip file. */
+async function readText(response: Response): Promise<string> {
+  const bytes = Buffer.from(await response.arrayBuffer());
+  const zipped = bytes[0] === 0x1f && bytes[1] === 0x8b;
+  return (zipped ? gunzipSync(bytes) : bytes).toString('utf8');
 }
 
 export class AppStoreConnectClient {
@@ -132,35 +186,72 @@ export class AppStoreConnectClient {
   }
 
   /**
-   * Make authenticated request to App Store Connect API. Resolves to null when Apple answers
-   * with no body, as it does (204) for deletes and relationship changes.
+   * Make authenticated request to App Store Connect API. Resolves to the text of the answer,
+   * which is empty when Apple sends no content. Reports come gzipped, and are unzipped here.
    */
-  async makeRequest(endpoint: string, options?: {
+  async requestText(endpoint: string, options: {
     method?: string;
     body?: any;
-  }): Promise<any> {
+    accept?: string;
+  } = {}): Promise<string> {
+    const { method = 'GET', body, accept = 'application/json' } = options;
     const token = this.generateToken();
-    const url = `${this.baseUrl}${endpoint}`;
-    
-    console.log(`Making ${options?.method || 'GET'} request to: ${url}`);
-    
-    const response = await fetch(url, {
-      method: options?.method || 'GET',
+
+    // Without the query, which can hold a tester's email address.
+    console.log(`Making ${method} request to: ${endpoint.split('?')[0]}`);
+
+    const response = await fetch(`${this.baseUrl}${endpoint}`, {
+      method,
       headers: {
         'Authorization': `Bearer ${token}`,
-        'Content-Type': 'application/json',
+        'Accept': accept,
+        ...(body && { 'Content-Type': 'application/json' }),
       },
-      body: options?.body ? JSON.stringify(options.body) : undefined,
+      body: body ? JSON.stringify(body) : undefined,
     });
 
-    const text = await response.text();
+    const text = await readText(response);
 
     if (!response.ok) {
       console.error(`API Error Response (${response.status}):`, text);
       throw new AppStoreApiError(response.status, describeApiErrors(text) || response.statusText);
     }
 
+    return text;
+  }
+
+  /**
+   * Make a request that Apple answers with JSON. Resolves to null when Apple answers with no
+   * body, as it does (204) for deletes and relationship changes.
+   */
+  async makeRequest(endpoint: string, options?: {
+    method?: string;
+    body?: any;
+  }): Promise<any> {
+    const text = await this.requestText(endpoint, options);
     return text ? JSON.parse(text) : null;
+  }
+
+  /**
+   * Get a list, following Apple's links to the next page until the last one or `maxPages`. The
+   * answer's `links.next` is there only if pages are left.
+   */
+  async makePagedRequest(endpoint: string, maxPages = Infinity): Promise<any> {
+    const answer = await this.makeRequest(endpoint);
+    if (!Array.isArray(answer?.data)) return answer;
+
+    const data = [...answer.data];
+    const included = [...(answer.included ?? [])];
+    let next = answer.links?.next;
+    for (let page = 1; next && page < maxPages; page++) {
+      const url = new URL(next, this.baseUrl);
+      if (url.origin !== this.baseUrl) throw new Error(`Apple's next page is on another host, ${url.origin}`);
+      const more = await this.makeRequest(`${url.pathname}${url.search}`);
+      data.push(...more.data);
+      included.push(...(more.included ?? []));
+      next = more.links?.next;
+    }
+    return { ...answer, data, included, links: { ...answer.links, next } };
   }
 
   /**
@@ -168,16 +259,8 @@ export class AppStoreConnectClient {
    */
   async listApps(): Promise<AppInfo[]> {
     try {
-      const data = await this.makeRequest('/v1/apps');
-      
-      return data.data?.map((app: any) => ({
-        id: app.id,
-        name: app.attributes.name,
-        bundleId: app.attributes.bundleId,
-        appStoreId: app.attributes.sku,
-        status: app.attributes.appStoreState,
-        platform: app.attributes.primaryLocale,
-      })) || [];
+      const data = await this.makePagedRequest('/v1/apps?limit=200');
+      return data.data.map(toApp);
     } catch (error: any) {
       console.error('Error listing apps:', error);
       throw new Error(`Failed to fetch apps from Apple Store Connect: ${error.message}`);
@@ -189,20 +272,8 @@ export class AppStoreConnectClient {
    */
   async getAppInfo(appId: string): Promise<AppInfo | null> {
     try {
-      const data = await this.makeRequest(`/v1/apps/${appId}`);
-      const app = data.data;
-      
-      if (!app) return null;
-
-      return {
-        id: app.id,
-        name: app.attributes.name,
-        bundleId: app.attributes.bundleId,
-        appStoreId: app.attributes.sku,
-        status: app.attributes.appStoreState,
-        version: app.attributes.contentRightsDeclaration,
-        platform: app.attributes.primaryLocale,
-      };
+      const data = await this.makeRequest(`/v1/apps/${pathId(appId)}`);
+      return data?.data ? toApp(data.data) : null;
     } catch (error: any) {
       console.error('Error getting app info:', error);
       throw new Error(`Failed to fetch app info from Apple Store Connect: ${error.message}`);
@@ -210,31 +281,26 @@ export class AppStoreConnectClient {
   }
 
   /**
-   * Get sales reports for a specific date
+   * Get the totals of a Sales Summary report. Without a date, Apple gives the newest daily report.
    */
-  async getSalesData(date?: string): Promise<SalesData> {
-    const targetDate = date || new Date().toISOString().split('T')[0];
-    
+  async getSalesData(params: { date?: string; frequency?: string; vendorNumber?: string } = {}): Promise<SalesSummary> {
+    const { date, frequency = 'DAILY', vendorNumber = this.config.vendorNumber } = params;
+    if (!vendorNumber) {
+      throw new Error(
+        'Sales reports need your vendor number. Pass vendorNumber, or set APPLE_VENDOR_NUMBER. It is at the top of Payments and Financial Reports in App Store Connect.'
+      );
+    }
+    if (!date && frequency !== 'DAILY') throw new Error(`A ${frequency} report needs a date`);
+
     try {
-      const endpoint = `/v1/salesReports?filter[frequency]=DAILY&filter[reportDate]=${targetDate}&filter[reportType]=SALES&filter[vendorNumber]=${this.config.issuerId}`;
-      const data = await this.makeRequest(endpoint);
-      
-      // Calculate totals from sales report
-      const totalRevenue = data.data?.reduce((sum: number, item: any) => {
-        return sum + (parseFloat(item.attributes?.proceeds || 0));
-      }, 0) || 0;
-
-      const totalUnits = data.data?.reduce((sum: number, item: any) => {
-        return sum + (parseInt(item.attributes?.units || 0));
-      }, 0) || 0;
-
-      return {
-        date: targetDate,
-        revenue: totalRevenue,
-        currency: 'USD',
-        transactionCount: data.data?.length || 0,
-        units: totalUnits,
-      };
+      const query = new URLSearchParams({
+        'filter[vendorNumber]': vendorNumber,
+        'filter[reportType]': 'SALES',
+        'filter[reportSubType]': 'SUMMARY',
+        'filter[frequency]': frequency,
+      });
+      if (date) query.set('filter[reportDate]', date);
+      return summariseSales(await this.requestText(`/v1/salesReports?${query}`, { accept: 'application/a-gzip' }));
     } catch (error: any) {
       console.error('Error getting sales data:', error);
       throw new Error(`Failed to fetch sales data from Apple Store Connect: ${error.message}`);
@@ -242,16 +308,63 @@ export class AppStoreConnectClient {
   }
 
   /**
-   * Get app analytics data
+   * List the analytics reports that Apple generates for an app, by the request that asked for them
    */
-  async getAnalytics(appId: string): Promise<any> {
+  async listAnalyticsReports(appId: string): Promise<any[]> {
     try {
-      // Note: Analytics API might require different endpoints or permissions
-      const endpoint = `/v1/apps/${appId}/analyticsReportRequests`;
-      return await this.makeRequest(endpoint);
+      const requests = await this.makePagedRequest(`/v1/apps/${pathId(appId)}/analyticsReportRequests?limit=200`);
+      return await Promise.all(
+        requests.data.map(async (request: any) => {
+          const reports = await this.makePagedRequest(`/v1/analyticsReportRequests/${pathId(request.id)}/reports?limit=200`);
+          return {
+            id: request.id,
+            accessType: request.attributes.accessType,
+            stoppedDueToInactivity: request.attributes.stoppedDueToInactivity,
+            reports: reports.data.map((report: any) => ({ id: report.id, ...report.attributes })),
+          };
+        })
+      );
     } catch (error: any) {
       console.error('Error getting analytics:', error);
       throw new Error(`Failed to fetch analytics from Apple Store Connect: ${error.message}`);
+    }
+  }
+
+  /**
+   * Download the newest instance of an analytics report, or the one for `processingDate`.
+   * Resolves to null if Apple hasn't generated one.
+   */
+  async getAnalyticsReport(params: {
+    reportId: string;
+    granularity?: string;
+    processingDate?: string;
+  }): Promise<{ granularity: string; processingDate: string; text: string } | null> {
+    try {
+      const query = new URLSearchParams({ limit: '200' });
+      if (params.granularity) query.set('filter[granularity]', params.granularity);
+      if (params.processingDate) query.set('filter[processingDate]', params.processingDate);
+      const instances = await this.makePagedRequest(`/v1/analyticsReports/${pathId(params.reportId)}/instances?${query}`);
+      const [newest] = instances.data.sort((a: any, b: any) =>
+        b.attributes.processingDate.localeCompare(a.attributes.processingDate)
+      );
+      if (!newest) return null;
+
+      const segments = await this.makePagedRequest(`/v1/analyticsReportInstances/${pathId(newest.id)}/segments?limit=200`);
+      const texts: string[] = [];
+      for (const segment of segments.data) {
+        // The URL is already signed, so it doesn't get our token.
+        const response = await fetch(segment.attributes.url);
+        if (!response.ok) throw new Error(`Downloading the report failed with status ${response.status}`);
+        texts.push(await readText(response));
+      }
+      return {
+        granularity: newest.attributes.granularity,
+        processingDate: newest.attributes.processingDate,
+        text: joinSegments(texts),
+      };
+    } catch (error: any) {
+      console.error('Error getting analytics report:', error);
+      throw new Error(`Failed to download the analytics report: ${error.message}`);
     }
   }
 
@@ -297,19 +410,8 @@ export class AppStoreConnectClient {
    */
   async listAppStoreVersions(appId: string): Promise<AppStoreVersion[]> {
     try {
-      const endpoint = `/v1/apps/${appId}/appStoreVersions`;
-      const response = await this.makeRequest(endpoint);
-      
-      return response.data?.map((version: any) => ({
-        id: version.id,
-        versionString: version.attributes.versionString,
-        platform: version.attributes.platform,
-        appStoreState: version.attributes.appStoreState,
-        releaseType: version.attributes.releaseType,
-        earliestReleaseDate: version.attributes.earliestReleaseDate,
-        copyright: version.attributes.copyright,
-        createdDate: version.attributes.createdDate,
-      })) || [];
+      const response = await this.makePagedRequest(`/v1/apps/${pathId(appId)}/appStoreVersions?limit=200`);
+      return response.data.map(toVersion);
     } catch (error: any) {
       console.error('Error listing app store versions:', error);
       throw new Error(`Failed to fetch app store versions from Apple Store Connect: ${error.message}`);
@@ -321,8 +423,7 @@ export class AppStoreConnectClient {
    */
   async listBetaGroups(appId: string): Promise<any[]> {
     try {
-      const endpoint = `/v1/apps/${appId}/betaGroups`;
-      const response = await this.makeRequest(endpoint);
+      const response = await this.makePagedRequest(`/v1/apps/${pathId(appId)}/betaGroups?limit=200`);
       
       return response.data?.map((group: any) => ({
         id: group.id,
@@ -350,49 +451,34 @@ export class AppStoreConnectClient {
     lastName?: string;
   }): Promise<any> {
     try {
-      // First, create or get the beta tester
-      const testerBody = {
-        data: {
-          type: 'betaTesters',
-          attributes: {
-            email: params.email,
-            firstName: params.firstName,
-            lastName: params.lastName,
-          }
-        }
-      };
-
       let testerId: string;
       try {
         const testerResponse = await this.makeRequest('/v1/betaTesters', {
           method: 'POST',
-          body: testerBody
+          body: {
+            data: {
+              type: 'betaTesters',
+              attributes: {
+                email: params.email,
+                firstName: params.firstName,
+                lastName: params.lastName,
+              },
+              relationships: { betaGroups: { data: [{ type: 'betaGroups', id: params.groupId }] } },
+            }
+          }
         });
         testerId = testerResponse.data.id;
       } catch (error: any) {
-        // If tester already exists, find them
-        const existingTesters = await this.makeRequest(`/v1/betaTesters?filter[email]=${params.email}`);
-        if (existingTesters.data && existingTesters.data.length > 0) {
-          testerId = existingTesters.data[0].id;
-        } else {
-          throw error;
-        }
+        // If tester already exists, find them and add them to the group
+        const query = new URLSearchParams({ 'filter[email]': params.email });
+        const existingTesters = await this.makeRequest(`/v1/betaTesters?${query}`);
+        if (!existingTesters.data?.length) throw error;
+        testerId = existingTesters.data[0].id;
+        await this.makeRequest(`/v1/betaGroups/${pathId(params.groupId)}/relationships/betaTesters`, {
+          method: 'POST',
+          body: { data: [{ type: 'betaTesters', id: testerId }] }
+        });
       }
-
-      // Add tester to group
-      const addToGroupBody = {
-        data: [
-          {
-            type: 'betaTesters',
-            id: testerId
-          }
-        ]
-      };
-
-      await this.makeRequest(`/v1/betaGroups/${params.groupId}/relationships/betaTesters`, {
-        method: 'POST',
-        body: addToGroupBody
-      });
 
       return {
         success: true,
@@ -422,8 +508,8 @@ export class AppStoreConnectClient {
   }): Promise<any> {
     try {
       // First, check if localization exists
-      const getEndpoint = `/v1/appStoreVersions/${params.versionId}/appStoreVersionLocalizations`;
-      const existingData = await this.makeRequest(getEndpoint);
+      const getEndpoint = `/v1/appStoreVersions/${pathId(params.versionId)}/appStoreVersionLocalizations?limit=200`;
+      const existingData = await this.makePagedRequest(getEndpoint);
       
       const existingLocalization = existingData.data?.find(
         (loc: any) => loc.attributes.locale === params.locale
@@ -447,7 +533,7 @@ export class AppStoreConnectClient {
         };
 
         const response = await this.makeRequest(
-          `/v1/appStoreVersionLocalizations/${existingLocalization.id}`,
+          `/v1/appStoreVersionLocalizations/${pathId(existingLocalization.id)}`,
           {
             method: 'PATCH',
             body: updateBody
@@ -560,17 +646,7 @@ export class AppStoreConnectClient {
         body
       });
 
-      const version = response.data;
-      return {
-        id: version.id,
-        versionString: version.attributes.versionString,
-        platform: version.attributes.platform,
-        appStoreState: version.attributes.appStoreState,
-        releaseType: version.attributes.releaseType,
-        earliestReleaseDate: version.attributes.earliestReleaseDate,
-        copyright: version.attributes.copyright,
-        createdDate: version.attributes.createdDate,
-      };
+      return toVersion(response.data);
     } catch (error: any) {
       console.error('Error creating app store version:', error);
       throw new Error(`Failed to create app store version: ${error.message}`);
@@ -581,8 +657,9 @@ export class AppStoreConnectClient {
    * Get customer reviews for an app
    */
   async getCustomerReviews(appId: string, limit: number = 50): Promise<any[]> {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new Error('limit must be from 1 to 200');
     try {
-      const data = await this.makeRequest(`/v1/apps/${appId}/customerReviews?limit=${limit}&sort=-createdDate`);
+      const data = await this.makeRequest(`/v1/apps/${pathId(appId)}/customerReviews?limit=${limit}&sort=-createdDate`);
       
       return data.data?.map((review: any) => ({
         id: review.id,
@@ -591,8 +668,7 @@ export class AppStoreConnectClient {
         body: review.attributes.body,
         reviewerNickname: review.attributes.reviewerNickname,
         territory: review.attributes.territory,
-        createdDate: review.attributes.createdDate,
-        lastModifiedDate: review.attributes.lastModifiedDate
+        createdDate: review.attributes.createdDate
       })) || [];
     } catch (error: any) {
       console.error('Error getting customer reviews:', error);
@@ -603,21 +679,43 @@ export class AppStoreConnectClient {
   /**
    * Get app pricing information
    */
-  async getAppPricing(appId: string): Promise<any> {
+  async getAppPricing(appId: string): Promise<{
+    id: string;
+    baseTerritory?: string;
+    currency?: string;
+    prices: AppPrice[];
+  } | null> {
     try {
-      const data = await this.makeRequest(`/v1/apps/${appId}/appPriceSchedule`);
-      
-      if (!data.data) return null;
+      const schedule = await this.makeRequest(`/v1/apps/${pathId(appId)}/appPriceSchedule?include=baseTerritory`);
+      if (!schedule?.data) return null;
 
+      const lists = await Promise.all(
+        ['manualPrices', 'automaticPrices'].map((list) =>
+          this.makePagedRequest(
+            `/v1/appPriceSchedules/${pathId(schedule.data.id)}/${list}?include=appPricePoint,territory&limit=200`
+          )
+        )
+      );
+      const baseTerritory = related(schedule, schedule.data, 'baseTerritory');
       return {
-        id: data.data.id,
-        baseTerritory: data.data.attributes?.baseTerritory,
-        currency: data.data.attributes?.currency,
-        prices: data.included?.map((price: any) => ({
-          territory: price.attributes?.territory,
-          price: price.attributes?.customerPrice,
-          proceeds: price.attributes?.wholesalePrice
-        })) || []
+        id: schedule.data.id,
+        baseTerritory: baseTerritory?.id,
+        currency: baseTerritory?.attributes?.currency,
+        prices: lists.flatMap((list) =>
+          list.data.map((price: any): AppPrice => {
+            const pricePoint = related(list, price, 'appPricePoint');
+            const territory = related(list, price, 'territory');
+            return {
+              territory: territory?.id,
+              currency: territory?.attributes?.currency,
+              customerPrice: pricePoint?.attributes?.customerPrice,
+              proceeds: pricePoint?.attributes?.proceeds,
+              startDate: price.attributes?.startDate,
+              endDate: price.attributes?.endDate,
+              manual: price.attributes?.manual,
+            };
+          })
+        ),
       };
     } catch (error: any) {
       console.error('Error getting app pricing:', error);
@@ -630,7 +728,7 @@ export class AppStoreConnectClient {
    */
   async getInAppPurchases(appId: string): Promise<any[]> {
     try {
-      const data = await this.makeRequest(`/v1/apps/${appId}/inAppPurchasesV2?limit=200`);
+      const data = await this.makePagedRequest(`/v1/apps/${pathId(appId)}/inAppPurchasesV2?limit=200`);
       
       return data.data?.map((iap: any) => ({
         id: iap.id,
@@ -640,8 +738,7 @@ export class AppStoreConnectClient {
         inAppPurchaseType: iap.attributes.inAppPurchaseType,
         reviewNote: iap.attributes.reviewNote,
         familySharable: iap.attributes.familySharable,
-        contentHosting: iap.attributes.contentHosting,
-        availableInAllTerritories: iap.attributes.availableInAllTerritories
+        contentHosting: iap.attributes.contentHosting
       })) || [];
     } catch (error: any) {
       console.error('Error getting in-app purchases:', error);
@@ -654,14 +751,21 @@ export class AppStoreConnectClient {
    */
   async getAppAvailability(appId: string): Promise<any> {
     try {
-      const data = await this.makeRequest(`/v1/apps/${appId}/appAvailabilityV2`);
-      
-      if (!data.data) return null;
+      const data = await this.makeRequest(`/v1/apps/${pathId(appId)}/appAvailabilityV2`);
+      if (!data?.data) return null;
 
+      const territories = await this.makePagedRequest(
+        `/v2/appAvailabilities/${pathId(data.data.id)}/territoryAvailabilities?include=territory&limit=200`
+      );
+      const ids = (available: boolean): string[] =>
+        territories.data
+          .filter((territory: any) => Boolean(territory.attributes?.available) === available)
+          .map((territory: any) => territory.relationships?.territory?.data?.id);
       return {
         id: data.data.id,
         availableInNewTerritories: data.data.attributes?.availableInNewTerritories,
-        territories: data.included?.map((territory: any) => territory.attributes?.territory) || []
+        territories: ids(true),
+        unavailableTerritories: ids(false)
       };
     } catch (error: any) {
       console.error('Error getting app availability:', error);
@@ -670,28 +774,29 @@ export class AppStoreConnectClient {
   }
 
   /**
-   * Get app info details including categories and age rating
+   * Get app info details including categories and age rating. An app that is on sale can have a
+   * second set, for its next version.
    */
-  async getAppInfoDetails(appId: string): Promise<any> {
+  async getAppInfoDetails(appId: string): Promise<{
+    id: string;
+    state: string;
+    appStoreAgeRating?: string;
+    kidsAgeBand?: string;
+    categories: Record<(typeof CATEGORIES)[number], string | undefined>;
+  }[]> {
     try {
-      const data = await this.makeRequest(`/v1/apps/${appId}/appInfos`);
-      
-      if (!data.data?.[0]) return null;
+      const query = new URLSearchParams({ include: ['ageRatingDeclaration', ...CATEGORIES].join(','), limit: '200' });
+      const data = await this.makePagedRequest(`/v1/apps/${pathId(appId)}/appInfos?${query}`);
 
-      const appInfo = data.data[0];
-      return {
+      return data.data.map((appInfo: any) => ({
         id: appInfo.id,
-        appStoreState: appInfo.attributes?.appStoreState,
+        state: appInfo.attributes?.state,
         appStoreAgeRating: appInfo.attributes?.appStoreAgeRating,
-        brazilAgeRating: appInfo.attributes?.brazilAgeRating,
-        kidsAgeBand: appInfo.attributes?.kidsAgeBand,
-        primaryCategory: appInfo.relationships?.primaryCategory?.data?.id,
-        primarySubcategoryOne: appInfo.relationships?.primarySubcategoryOne?.data?.id,
-        primarySubcategoryTwo: appInfo.relationships?.primarySubcategoryTwo?.data?.id,
-        secondaryCategory: appInfo.relationships?.secondaryCategory?.data?.id,
-        secondarySubcategoryOne: appInfo.relationships?.secondarySubcategoryOne?.data?.id,
-        secondarySubcategoryTwo: appInfo.relationships?.secondarySubcategoryTwo?.data?.id
-      };
+        kidsAgeBand: related(data, appInfo, 'ageRatingDeclaration')?.attributes?.kidsAgeBand,
+        categories: Object.fromEntries(
+          CATEGORIES.map((name) => [name, appInfo.relationships?.[name]?.data?.id])
+        ),
+      }));
     } catch (error: any) {
       console.error('Error getting app info details:', error);
       throw new Error(`Failed to get app info details: ${error.message}`);
